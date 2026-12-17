@@ -1,0 +1,100 @@
+- name: Validate storage identifiers
+  ansible.builtin.assert:
+    that:
+      - storage_name is match('^[a-zA-Z0-9][a-zA-Z0-9_-]+$')
+      - storage_vg is match('^[a-zA-Z0-9][a-zA-Z0-9_-]+$')
+      - storage_gib is integer and storage_gib > 0
+      - storage_path == '/var/lib/libvirt/' ~ storage_name
+      - storage_device == '/dev/' ~ storage_vg ~ '/' ~ storage_name
+
+- name: Inspect host storage without writes
+  ansible.builtin.command: "{{ item }}"
+  loop:
+    - "vgs --noheadings --units b --nosuffix -o vg_free {{ storage_vg }}"
+    - "lvs --noheadings -o lv_name {{ storage_vg }}"
+    - "virsh -c qemu:///system pool-list --all --name"
+    - "findmnt --fstab -rn -o TARGET"
+    - "findmnt -rn -o TARGET"
+  register: inventory_checks
+  check_mode: false
+  changed_when: false
+
+- name: Identify existing storage
+  ansible.builtin.set_fact:
+    lv_exists: "{{ storage_name in inventory_checks.results[1].stdout.split() }}"
+    pool_exists: "{{ storage_name in inventory_checks.results[2].stdout_lines }}"
+    mounted: "{{ storage_path in inventory_checks.results[4].stdout_lines }}"
+
+- name: Inspect target path
+  ansible.builtin.stat:
+    path: "{{ storage_path }}"
+  register: target
+
+- name: Reject collisions and insufficient free space
+  ansible.builtin.assert:
+    that:
+      - lv_exists or inventory_checks.results[0].stdout | int >= storage_gib * 1073741824
+      - lv_exists or not pool_exists
+      - not target.stat.exists or (target.stat.isdir and not target.stat.islnk and lv_exists)
+      - storage_path not in inventory_checks.results[3].stdout_lines or lv_exists
+      - not mounted or lv_exists
+
+- name: Check existing LV ownership tag and size
+  ansible.builtin.command: "lvs --noheadings --units b --nosuffix -o lv_size,lv_tags {{ storage_device }}"
+  register: lv_info
+  when: lv_exists
+  changed_when: false
+  check_mode: false
+
+- name: Refuse unmanaged volumes or resizing
+  ansible.builtin.assert:
+    that:
+      - lv_info.stdout.split()[0] | int == storage_gib * 1073741824
+      - lv_info.stdout.split()[1:] == ['sre_managed']
+  when: lv_exists
+
+- name: Verify pool type and directory before reuse
+  ansible.builtin.command:
+    argv:
+      - virsh
+      - -c
+      - qemu:///system
+      - pool-dumpxml
+      - "{{ storage_name }}"
+      - --xpath
+      - "/pool[@type='dir']/target/path"
+  register: pool_xml
+  failed_when: pool_xml.rc != 0 or pool_xml.stdout | trim != '<path>' ~ storage_path ~ '</path>'
+  changed_when: false
+  check_mode: false
+  when: pool_exists
+
+- name: Verify mounted device
+  ansible.builtin.command: "findmnt -rn -M {{ storage_path }} -S {{ storage_device }} -t ext4"
+  changed_when: false
+  check_mode: false
+  when: mounted
+
+- name: Check for files that would be hidden by mounting
+  ansible.builtin.command: "find {{ storage_path }} -mindepth 1 -maxdepth 1 -print -quit"
+  register: contents
+  failed_when: contents.rc != 0 or contents.stdout != ''
+  check_mode: false
+  changed_when: false
+  when: target.stat.exists and not mounted
+
+- name: Allocate a tagged LV for the VM pool
+  ansible.builtin.command: >-
+    lvcreate --addtag sre_managed --size {{ storage_gib }}G
+    --name {{ storage_name }} {{ storage_vg }}
+  when: not lv_exists
+  changed_when: true
+
+- name: Report intended storage configuration
+  ansible.builtin.debug:
+    msg: "{{ storage_device }} ({{ storage_gib }} GiB) -> ext4 at {{ storage_path }} -> pool {{ storage_name }}"
+  when: ansible_check_mode
+
+- name: Configure and verify storage after allocation
+  ansible.builtin.import_tasks: configure.yml
+  when: not ansible_check_mode

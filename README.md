@@ -47,3 +47,27 @@ with a recent virsh client. The script uses a read-only libvirt connection.
 The virsh SSH transport uses a different scheme from the Terraform provider.
 Check pool paths and free space before selecting a disk location. Pools can
 share one underlying filesystem, so avoid adding their capacities together.
+
+## Bootstrap hypervisor storage
+
+The lab inventory uses the SSH alias `bazinga` and root. For another host,
+edit `ansible/inventories/lab/hosts.yml` and use root or a user with sudo.
+Verify the host key first. The controller needs Make and Ansible. The Debian
+host needs Python 3, LVM2, e2fsprogs, util-linux and working system libvirt
+with virsh. Install missing controller collections with
+`ansible-galaxy collection install -r ansible/requirements.yml`.
+
+From the repository root, run `make bootstrap-check` to check capacity,
+names, mount conflicts and ownership. This read-only preflight skips writes
+and post-creation checks, so zero changes does not mean storage already exists.
+
+Review the inventory and defaults before running `make bootstrap`. This reserves
+300 GiB in fast-vg for a tagged sre-lab LV, creates ext4, updates /etc/fstab,
+mounts /var/lib/libvirt/sre-lab and starts a persistent directory pool with
+autostart. The play verifies the mount source and active pool. The LV remains
+allocated across VM rebuilds. The role refuses automatic resizing or adoption
+of untagged LVs. Keep the sre_managed tag reserved for this role.
+
+Repeat `make bootstrap` to test convergence. Expect changed=0 on the second
+successful run. If interrupted, inspect the LV, mount and pool before retrying.
+Avoid placing VM images on the host root filesystem.

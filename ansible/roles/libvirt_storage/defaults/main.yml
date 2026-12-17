@@ -1,0 +1,4 @@
+storage_name: sre-lab
+storage_gib: 300
+storage_path: "/var/lib/libvirt/{{ storage_name }}"
+storage_device: "/dev/{{ storage_vg }}/{{ storage_name }}"
