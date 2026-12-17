@@ -48,26 +48,22 @@ The virsh SSH transport uses a different scheme from the Terraform provider.
 Check pool paths and free space before selecting a disk location. Pools can
 share one underlying filesystem, so avoid adding their capacities together.
 
-## Bootstrap hypervisor storage
+## Bootstrap one raw root disk per VM
 
-The lab inventory uses the SSH alias `bazinga` and root. For another host,
-edit `ansible/inventories/lab/hosts.yml` and use root or a user with sudo.
-Verify the host key first. The controller needs Make and Ansible. The Debian
-host needs Python 3, LVM2, e2fsprogs, util-linux and working system libvirt
-with virsh. Install missing controller collections with
-`ansible-galaxy collection install -r ansible/requirements.yml`.
+The lab inventory uses the SSH alias `bazinga`, root, and the existing logical
+libvirt pool `pool-2` backed by `fast-vg`. Adapt these in
+`ansible/inventories/lab/hosts.yml`. Verify the SSH host key first.
+The controller needs Make and ansible-core. The host needs Python 3, LVM2,
+an active logical pool and system libvirt with virsh.
 
-From the repository root, run `make bootstrap-check` to check capacity,
-names, mount conflicts and ownership. This read-only preflight skips writes
-and post-creation checks, so zero changes does not mean storage already exists.
+From the repository root run `make bootstrap-check` for read-only checks.
+Review the missing disks before running `make bootstrap`. This reserves three
+60 GiB thick LVs (180 GiB total), refreshes the pool and verifies each path.
+The defaults in `ansible/roles/libvirt_storage/defaults/main.yml` map each
+VM name directly to its own block device, e.g. /dev/fast-vg/sre-node-01.
 
-Review the inventory and defaults before running `make bootstrap`. This reserves
-300 GiB in fast-vg for a tagged sre-lab LV, creates ext4, updates /etc/fstab,
-mounts /var/lib/libvirt/sre-lab and starts a persistent directory pool with
-autostart. The play verifies the mount source and active pool. The LV remains
-allocated across VM rebuilds. The role refuses automatic resizing or adoption
-of untagged LVs. Keep the sre_managed tag reserved for this role.
-
-Repeat `make bootstrap` to test convergence. Expect changed=0 on the second
-successful run. If interrupted, inspect the LV, mount and pool before retrying.
-Avoid placing VM images on the host root filesystem.
+Ansible owns these disks. Terraform should attach them as raw block devices.
+No host filesystem or shared mount is needed. The disks start blank and
+require a guest image before boot. Keep them across VM replacement. The role
+does not resize, format or delete disks. Reserve the sre_managed tag for
+these volumes. Repeat `make bootstrap` to verify convergence (changed=0).

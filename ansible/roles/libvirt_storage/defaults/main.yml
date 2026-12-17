@@ -1,4 +1,5 @@
-storage_name: sre-lab
-storage_gib: 300
-storage_path: "/var/lib/libvirt/{{ storage_name }}"
-storage_device: "/dev/{{ storage_vg }}/{{ storage_name }}"
+storage_gib: 60
+storage_nodes:
+  - sre-node-01
+  - sre-node-02
+  - sre-node-03
