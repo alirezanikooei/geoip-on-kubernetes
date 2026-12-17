@@ -47,7 +47,7 @@
 - name: Refuse unmanaged, inactive or incorrectly sized disks before allocating any LV
   ansible.builtin.assert:
     that:
-      - item.lv_tags == 'sre_managed'
+      - item.lv_tags.split(",") | sort in [["sre_managed"], ["sre_debian13", "sre_managed"]]
       - item.lv_size | int == storage_gib * 1073741824
       - item.lv_attr[0:2] == '-w' and item.lv_attr[4] == 'a'
   loop: "{{ existing_lvs | selectattr('lv_name', 'in', storage_nodes) | list }}"

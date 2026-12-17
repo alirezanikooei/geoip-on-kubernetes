@@ -1,0 +1,24 @@
+- name: Verify the output from Terraform
+  hosts: guests
+  gather_facts: false
+  tasks:
+    - name: Wait for authenticated SSH
+      ansible.builtin.wait_for_connection:
+        timeout: 240
+    - name: Wait for cloud-init completion
+      ansible.builtin.command: timeout 300 cloud-init status --wait
+      changed_when: false
+    - name: Check that the SSH endpoint matches the expected VM
+      ansible.builtin.command: hostname -s
+      register: hostname_result
+      failed_when: hostname_result.rc != 0 or hostname_result.stdout != inventory_hostname
+      changed_when: false
+    - name: Check passwordless privilege escalation
+      ansible.builtin.command: sudo -n true
+      changed_when: false
+    - name: Inspect root capacity
+      ansible.builtin.command: df -h /
+      register: root_fs
+      changed_when: false
+    - ansible.builtin.debug:
+        var: root_fs.stdout_lines

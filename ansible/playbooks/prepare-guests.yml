@@ -1,0 +1,61 @@
+- name: Prepare Debian guest disks and NoCloud metadata
+  hosts: hypervisors
+  gather_facts: false
+  become: true
+  vars:
+    image_build: "20261217-2695"
+    image_name: "debian-13-generic-amd64-{{ image_build }}.qcow2"
+    image_sha512: "9f1a8c1fbca490070086a4c815400a9e6da6815aabe14cc855f295177feb51b4d24eb88beeafcd8979231f7b0571b03cea264aa4a1c4eb8e18fcbcf8fb953c96"
+    image_path: "{{ image_cache }}/{{ image_name }}"
+    guest_key: "{{ lookup('file', lookup('env', 'GUEST_PUBLIC_KEY', default='~/.ssh/id_ed25519.pub')) | trim }}"
+  roles:
+    - libvirt_storage
+  tasks:
+    - name: Validate guest input
+      ansible.builtin.assert:
+        that:
+          - missing_nodes | length == 0
+          - guest_key is match('^ssh-ed25519 [A-Za-z0-9+/=]+( |$)')
+          - lab_config.seed_dir is match('^/var/lib/libvirt/images/[a-zA-Z0-9_-]+$')
+          - lab_config.bridge is match('^[a-zA-Z0-9_-]+$')
+    - name: Confirm bridge and guest preparation utilities
+      ansible.builtin.command: "{{ item }}"
+      loop:
+        - "test -d /sys/class/net/{{ lab_config.bridge }}/bridge"
+        - "qemu-img --version"
+        - "xorriso -version"
+        - "mountpoint {{ image_cache }}"
+      changed_when: false
+      check_mode: false
+    - name: Select disks without a successful image import
+      ansible.builtin.set_fact:
+        pending: "{{ existing_lvs | selectattr('lv_name', 'in', storage_nodes) | selectattr('lv_tags', 'equalto', 'sre_managed') | map(attribute='lv_name') | list }}"
+    - name: Block startup if any disk still needs an image
+      ansible.builtin.assert:
+        that: pending | length == 0
+        fail_msg: Run make guests before provisioning.
+      when: require_prepared | default(false) | bool
+    - name: Check every pending disk before writes
+      ansible.builtin.include_tasks: disk-check.yml
+      loop: "{{ pending }}"
+      loop_control:
+        loop_var: node
+    - name: Fetch and verify the dated Debian generic image
+      ansible.builtin.get_url:
+        url: "https://cloud.debian.org/images/cloud/trixie/{{ image_build }}/{{ image_name }}"
+        dest: "{{ image_path }}"
+        checksum: "sha512:{{ image_sha512 }}"
+        mode: '0644'
+        timeout: 120
+      when: pending | length > 0 and not ansible_check_mode
+    - name: Create directory for small seed ISOs
+      ansible.builtin.file:
+        path: "{{ lab_config.seed_dir }}"
+        state: directory
+        mode: '0755'
+      when: not ansible_check_mode
+    - name: Render guest metadata and populate blank disks
+      ansible.builtin.include_tasks: guest.yml
+      loop: "{{ storage_nodes }}"
+      loop_control:
+        loop_var: node

@@ -1,0 +1,13 @@
+version: 2
+ethernets:
+  lan:
+    match:
+      macaddress: "{{ lab_config.nodes[node].mac }}"
+    set-name: lan0
+    dhcp4: false
+    addresses: ["{{ lab_config.nodes[node].ip }}/{{ lab_config.prefix }}"]
+    routes:
+      - to: 0.0.0.0/0
+        via: "{{ lab_config.gateway }}"
+    nameservers:
+      addresses: {{ lab_config.dns | to_json }}

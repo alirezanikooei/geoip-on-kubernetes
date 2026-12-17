@@ -1,0 +1,65 @@
+- name: Render first-boot settings
+  ansible.builtin.set_fact:
+    user_data: "{{ lookup('template', 'templates/user-data.j2') }}"
+    network_config: "{{ lookup('template', 'templates/network-config.j2') }}"
+    seed: "{{ lab_config.seed_dir }}/{{ node }}.iso"
+- name: Check rendered YAML and MAC mapping
+  ansible.builtin.assert:
+    that:
+      - (user_data | from_yaml).hostname == node
+      - (network_config | from_yaml).ethernets.lan.match.macaddress == lab_config.nodes[node].mac
+- name: Check for existing seed
+  ansible.builtin.stat:
+    path: "{{ seed }}"
+  register: iso
+- name: Require a seed for provisioned disks
+  ansible.builtin.assert:
+    that: node in pending or iso.stat.isreg | default(false)
+- name: Build first-boot ISO for blank disks
+  when: node in pending and not ansible_check_mode
+  block:
+    - name: Create temporary working directory
+      ansible.builtin.tempfile:
+        state: directory
+      register: work
+    - name: Write NoCloud inputs
+      ansible.builtin.copy:
+        content: "{{ item.content }}"
+        dest: "{{ work.path }}/{{ item.name }}"
+        mode: '0600'
+      loop:
+        - name: user-data
+          content: "{{ user_data }}"
+        - name: network-config
+          content: "{{ network_config }}"
+        - name: meta-data
+          content: |
+            instance-id: {{ node }}
+            local-hostname: {{ node }}
+      loop_control:
+        label: "{{ item.name }}"
+    - name: Create cidata media
+      ansible.builtin.command:
+        cmd: "xorriso -as mkisofs -o seed.iso -V cidata -J -r user-data meta-data network-config"
+        chdir: "{{ work.path }}"
+      changed_when: true
+    - name: Install public metadata
+      ansible.builtin.copy:
+        src: "{{ work.path }}/seed.iso"
+        remote_src: true
+        dest: "{{ seed }}"
+        mode: '0644'
+    - name: Recheck disk after image download
+      ansible.builtin.include_tasks: disk-check.yml
+    - name: Convert QCOW2 into the existing raw block device
+      ansible.builtin.command: "qemu-img convert -n -f qcow2 -O raw {{ image_path }} /dev/{{ storage_vg }}/{{ node }}"
+      changed_when: true
+    - name: Mark successfully imported disk
+      ansible.builtin.command: "lvchange --addtag sre_debian13 {{ storage_vg }}/{{ node }}"
+      changed_when: true
+  always:
+    - name: Clean up temporary build files
+      ansible.builtin.file:
+        path: "{{ work.path }}"
+        state: absent
+      when: work.path is defined

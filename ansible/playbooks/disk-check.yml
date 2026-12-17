@@ -1,0 +1,15 @@
+- name: Require a closed, tagged LV immediately before import
+  ansible.builtin.command: "lvs --noheadings -o lv_attr,lv_tags /dev/{{ storage_vg }}/{{ node }}"
+  register: disk_status
+  failed_when: >-
+    disk_status.rc != 0 or disk_status.stdout.split()[0][4:6] != 'a-'
+    or disk_status.stdout.split()[1:] != ['sre_managed']
+  changed_when: false
+  check_mode: false
+
+- name: Refuse any recognized partition or filesystem signature
+  ansible.builtin.command: "wipefs --no-act --noheadings --output TYPE /dev/{{ storage_vg }}/{{ node }}"
+  register: signatures
+  failed_when: signatures.rc != 0 or signatures.stdout | trim != ''
+  changed_when: false
+  check_mode: false
