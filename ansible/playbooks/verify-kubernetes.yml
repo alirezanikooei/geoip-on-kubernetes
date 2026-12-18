@@ -7,8 +7,16 @@
     - "../../terraform/environments/{{ lookup('env', 'SRE_ENV', default='lab') }}/cluster.yml"
     - ../roles/rke2/defaults/main.yml
   tasks:
+    - name: Wait for authenticated SSH after a VM restart
+      ansible.builtin.wait_for_connection:
+        timeout: 180
+        sleep: 5
     - name: Check local API and supervisor
       ansible.builtin.command: /usr/local/sbin/check-rke2
+      register: local_health
+      until: local_health.rc == 0
+      retries: 48
+      delay: 5
       changed_when: false
     - name: Locate VIP
       ansible.builtin.command: "ip -o -4 addr show to {{ api_vip }}/32"
@@ -21,7 +29,9 @@
     - name: Query API through VIP and validate etcd readiness
       ansible.builtin.command: "{{ rke2_kubectl }} --server=https://{{ api_vip }}:6443 --request-timeout=10s get --raw=/readyz?verbose"
       register: health
-      failed_when: health.rc != 0 or '[+]etcd ok' not in health.stdout
+      until: health.rc == 0 and '[+]etcd ok' in health.stdout
+      retries: 12
+      delay: 5
       changed_when: false
     - name: Confirm node readiness and etcd static pods
       ansible.builtin.command: "{{ rke2_kubectl }} wait --for=condition=Ready {{ item }} --timeout=120s"

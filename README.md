@@ -128,4 +128,4 @@ See the [cache and access instructions](docs/kubernetes.md#reuse-the-rke2-archiv
 ## Persistent storage
 
 See [OpenEBS LVM deployment and verification](docs/storage.md) for running clusters
-and fresh builds. Use the live attachment procedure for existing RKE2 nodes.
+and fresh builds. Terraform owns all VM disk attachments.

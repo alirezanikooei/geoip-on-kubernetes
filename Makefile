@@ -30,7 +30,7 @@ plan: init
 	$(TF) plan -input=false -out=review.tfplan
 
 provision: check-config
-	$(TF) show -json review.tfplan | python3 -c 'import json,sys; changes=json.load(sys.stdin).get("resource_changes",[]); sys.exit("Existing VM updates require separate review. Use make storage-attach for data disks.") if any(c["type"]=="libvirt_domain" and c["change"]["actions"] not in (["create"],["no-op"]) for c in changes) else None'
+	$(TF) show -json review.tfplan | python3 -c 'import json,sys; actions=[r["change"]["actions"] for r in json.load(sys.stdin).get("resource_changes",[]) if r["type"]=="libvirt_domain"]; sys.exit("Refusing VM deletion or multiple control-plane updates in one apply.") if any("delete" in a for a in actions) or actions.count(["update"]) > 1 else None'
 	cd ansible && ansible-playbook playbooks/prepare-guests.yml --check -e require_prepared=true
 	$(TF) apply -input=false review.tfplan
 
@@ -60,23 +60,16 @@ root-kubectl-check: check-config
 root-kubectl: check-config
 	$(K8S) playbooks/root-kubectl.yml
 
-.PHONY: cache-storage storage-check storage-disks storage-attach storage verify-storage
+.PHONY: cache-storage storage-check storage verify-storage
 cache-storage:
 	python3 scripts/cache-storage.py
 
 storage-check: check-config cache-storage
 	cd ansible && ansible-playbook playbooks/storage-disks.yml --check
-	cd ansible && ansible-playbook playbooks/storage-attach.yml --check
 	$(TF) validate
-
-storage-disks: check-config
-	cd ansible && ansible-playbook playbooks/storage-disks.yml
-
-storage-attach: storage-disks
-	cd ansible && ansible-playbook playbooks/storage-attach.yml
 	$(TF) plan -input=false -detailed-exitcode
 
-storage: check-config cache-storage
+storage: storage-check
 	$(K8S) playbooks/storage-guests.yml
 	$(K8S) playbooks/storage-driver.yml
 
