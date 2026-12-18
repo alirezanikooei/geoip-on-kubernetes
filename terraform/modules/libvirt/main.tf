@@ -23,6 +23,7 @@ resource "libvirt_domain" "node" {
     }
   }
   devices = {
+    # Match libvirt XML order: VirtIO disks precede the SATA seed.
     disks = concat([
       {
         device = "disk"
@@ -30,6 +31,13 @@ resource "libvirt_domain" "node" {
         source = { block = { dev = each.value.disk_path } }
         target = { dev = "vda", bus = "virtio" }
       },
+      ], each.value.data_path == null ? [] : [{
+        device = "disk"
+        serial = "k8s-${substr(sha256(each.key), 0, 12)}"
+        driver = { name = "qemu", type = "raw", cache = "none" }
+        source = { block = { dev = each.value.data_path } }
+        target = { dev = "vdb", bus = "virtio" }
+      }], [
       {
         device    = "cdrom"
         read_only = true
@@ -37,13 +45,7 @@ resource "libvirt_domain" "node" {
         source    = { file = { file = each.value.seed_path } }
         target    = { dev = "sda", bus = "sata" }
       }
-      ], each.value.data_path == null ? [] : [{
-        device = "disk"
-        serial = "k8s-${substr(sha256(each.key), 0, 12)}"
-        driver = { name = "qemu", type = "raw", cache = "none" }
-        source = { block = { dev = each.value.data_path } }
-        target = { dev = "vdb", bus = "virtio" }
-    }])
+    ])
     interfaces = [{
       mac    = { address = each.value.mac }
       model  = { type = "virtio" }

@@ -55,3 +55,16 @@ A local volume stays on its node. Spread PostgreSQL instances across nodes,
 give each its own PVC and use database replication and independent backups.
 A single Prometheus replica cannot follow its disk to another node. All
 three lab disks share one physical host and NVMe failure domain.
+
+## Existing domains with stale disk lists
+
+The libvirt provider may keep only the original disks during refresh, even
+when both domain definitions contain vdb. Exit 2 from the final plan means
+changes remain. Check the disk sources and serials before continuing.
+If only the expected disk list differs, run `bash scripts/reconcile-storage.sh`
+from the repository root after host allocation. This one-time migration
+uses targeted interactive Terraform applies. Review each plan and approve
+only one in-place domain update with vda unchanged, vdb as the data disk
+and sda as the original seed. A VM may restart. If a health check fails,
+wait for recovery, verify the cluster and rerun the script. Do not proceed
+to guest initialization until the full plan is clean.

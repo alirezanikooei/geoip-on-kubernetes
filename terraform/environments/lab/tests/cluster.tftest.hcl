@@ -26,7 +26,7 @@ run "different_hardware" {
       libvirt_domain.node["beta"].vcpu == 5 &&
       libvirt_domain.node["beta"].memory == 12288 &&
       libvirt_domain.node["alpha"].devices.disks[0].source.block.dev == "/dev/test/alpha" &&
-      libvirt_domain.node["alpha"].devices.disks[2].source.block.dev == "/dev/test/alpha-data" &&
+      libvirt_domain.node["alpha"].devices.disks[1].source.block.dev == "/dev/test/alpha-data" &&
       length(libvirt_domain.node["beta"].devices.disks) == 2 &&
       output.nodes["beta"].ssh_user == "operator"
     )
