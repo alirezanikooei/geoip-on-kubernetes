@@ -60,6 +60,11 @@
         spec:
           restartPolicy: Never
           automountServiceAccountToken: false
+          securityContext:
+            runAsNonRoot: true
+            runAsUser: 1000
+            runAsGroup: 1000
+            fsGroup: 1000
           nodeSelector:
             kubernetes.io/hostname: {{ inventory_hostname }}
           containers:
@@ -81,7 +86,16 @@
             persistentVolumeClaim:
               claimName: $name
         EOF
-          k wait --for=jsonpath='{.status.phase}'=Succeeded pod/$name-$phase --timeout=150s
+          pod="$name-$phase"
+          if ! k wait --for=jsonpath='{.status.containerStatuses[0].state.terminated}' "pod/$pod" --timeout=150s; then
+            k describe pod "$pod" >&2
+            exit 1
+          fi
+          code=$(k get pod "$pod" -o jsonpath='{.status.containerStatuses[0].state.terminated.exitCode}')
+          if [ "$code" != 0 ]; then
+            k logs "$pod" >&2
+            exit 1
+          fi
           k delete pod "$name-$phase" --timeout=60s
         done
         pv=$(k get pvc "$name" -o jsonpath='{.spec.volumeName}')
