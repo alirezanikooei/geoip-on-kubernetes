@@ -1,0 +1,32 @@
+global_defs {
+    router_id {{ inventory_hostname }}
+    enable_script_security
+    script_user root
+}
+vrrp_script check_rke2 {
+    script "/usr/local/sbin/check-rke2"
+    interval 5
+    timeout 4
+    fall 2
+    rise 2
+    init_fail
+}
+vrrp_instance K8S_API {
+    state BACKUP
+    interface {{ ansible_facts.default_ipv4.interface }}
+    virtual_router_id {{ vrrp_id }}
+    priority {{ 150 - (groups.guests | sort).index(inventory_hostname) * 10 }}
+    nopreempt
+    advert_int 1
+    unicast_src_ip {{ ansible_host }}
+    unicast_peer {
+{% for host in groups.guests | sort if host != inventory_hostname %}
+        {{ hostvars[host].ansible_host }}
+{% endfor %}
+    virtual_ipaddress {
+        {{ api_vip }}/32 dev {{ ansible_facts.default_ipv4.interface }}
+    }
+    track_script {
+        check_rke2
+    }
+}

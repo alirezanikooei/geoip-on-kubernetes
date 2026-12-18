@@ -1,0 +1,4 @@
+#!/bin/bash
+set -eu
+/usr/bin/timeout 1 /bin/bash -c 'exec 3<>/dev/tcp/127.0.0.1/9345'
+exec /var/lib/rancher/rke2/bin/kubectl --kubeconfig=/etc/rancher/rke2/rke2.yaml --request-timeout=2s get --raw=/readyz >/dev/null

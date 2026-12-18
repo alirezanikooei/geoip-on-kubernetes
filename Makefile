@@ -34,3 +34,14 @@ provision: check-config
 .PHONY: verify
 verify: check-config
 	cd ansible && ansible-playbook -i ../scripts/guest-inventory.py playbooks/verify-guests.yml
+
+K8S = cd ansible && ANSIBLE_INVENTORY_ANY_UNPARSED_IS_FAILED=true ansible-playbook -i ../scripts/guest-inventory.py
+.PHONY: kubernetes-check kubernetes verify-kubernetes
+kubernetes-check: check-config
+	$(K8S) playbooks/kubernetes.yml --check
+
+kubernetes: check-config
+	$(K8S) playbooks/kubernetes.yml
+
+verify-kubernetes: check-config
+	$(K8S) playbooks/verify-kubernetes.yml

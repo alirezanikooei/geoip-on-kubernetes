@@ -1,0 +1,21 @@
+node-name: {{ inventory_hostname }}
+node-ip: {{ ansible_host }}
+advertise-address: {{ ansible_host }}
+tls-san:
+  - {{ api_vip }}
+{% if inventory_hostname != bootstrap_node %}
+server: https://{{ api_vip }}:9345
+token-file: /etc/rancher/rke2/join-token
+{% endif %}
+cni: calico
+cluster-cidr: {{ pod_cidr }}
+service-cidr: {{ service_cidr }}
+cluster-dns: {{ cluster_dns }}
+disable-default-registry-endpoint: true
+write-kubeconfig-mode: "0600"
+ingress-controller: none
+etcd-snapshot-schedule-cron: "0 */12 * * *"
+etcd-snapshot-retention: 5
+kubelet-arg:
+  - "system-reserved=cpu=200m,memory=384Mi"
+  - "kube-reserved=cpu=300m,memory=768Mi"

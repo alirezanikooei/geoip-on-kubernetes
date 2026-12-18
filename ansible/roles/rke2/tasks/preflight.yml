@@ -1,0 +1,80 @@
+- name: Check platform, management address, and capacity
+  ansible.builtin.assert:
+    that:
+      - groups.guests | length == 3
+      - bootstrap_node in groups.guests
+      - ansible_facts.distribution == 'Debian' and ansible_facts.distribution_major_version == '13'
+      - ansible_facts.architecture == 'x86_64'
+      - ansible_facts.hostname == inventory_hostname
+      - ansible_facts.default_ipv4.address == ansible_host
+      - ansible_facts.swaptotal_mb == 0
+      - ansible_facts.processor_vcpus >= 2 and ansible_facts.memtotal_mb >= 4096
+      - vrrp_id is integer and 0 < vrrp_id < 256
+      - docker_mirror is match('^https://[a-zA-Z0-9.-]+(:[0-9]+)?$')
+- name: Reject conflicting subnets, DNS and VIP
+  ansible.builtin.command:
+    argv:
+      - /usr/bin/python3
+      - -c
+      - |
+        import ipaddress as ip, sys
+        lan, pods, svc = map(ip.ip_network, sys.argv[1:4])
+        vip, dns = map(ip.ip_address, sys.argv[4:6])
+        assert not (lan.overlaps(pods) or lan.overlaps(svc) or pods.overlaps(svc))
+        assert vip in lan and vip not in (lan.broadcast_address, lan.network_address)
+        assert str(vip) != sys.argv[6]
+        assert dns in svc and dns not in (svc[0], svc[1], svc[-1])
+      - "{{ ansible_facts.default_ipv4.network }}/{{ ansible_facts.default_ipv4.netmask }}"
+      - "{{ pod_cidr }}"
+      - "{{ service_cidr }}"
+      - "{{ api_vip }}"
+      - "{{ cluster_dns }}"
+      - "{{ ansible_facts.default_ipv4.gateway }}"
+  changed_when: false
+  check_mode: false
+- name: Inspect existing installation
+  ansible.builtin.stat:
+    path: /usr/local/bin/rke2
+  register: binary
+- name: Refuse implicit upgrades
+  ansible.builtin.command: /usr/local/bin/rke2 --version
+  register: release
+  failed_when: release.rc != 0 or rke2_version not in release.stdout.split()
+  changed_when: false
+  check_mode: false
+  when: binary.stat.exists
+- name: Render configuration for validation
+  ansible.builtin.assert:
+    that:
+      - api_vip not in groups.guests | map('extract', hostvars, 'ansible_host') | list
+      - (lookup('template', 'config.yaml.j2') | from_yaml)['node-ip'] == ansible_host
+      - (lookup('template', 'registries.yaml.j2') | from_yaml).mirrors['docker.io'].endpoint[0] == docker_mirror
+      - api_vip in lookup('template', 'keepalived.conf.j2')
+- name: Inspect cluster initialization state
+  ansible.builtin.stat:
+    path: "{{ rke2_data }}/server/db/etcd/member"
+  register: etcd_member
+
+- name: Refuse implicit rebootstrap after losing the first server
+  ansible.builtin.assert:
+    that: >-
+      hostvars[bootstrap_node].etcd_member.stat.exists or
+      (groups.guests | map('extract', hostvars, 'etcd_member') |
+      selectattr('stat.exists') | list | length == 0)
+  run_once: true
+
+- name: Trigger neighbor discovery on a fresh cluster
+  ansible.builtin.command: "ping -4 -c 1 -W 2 {{ api_vip }}"
+  register: probe
+  failed_when: probe.rc != 1
+  changed_when: false
+  check_mode: false
+  when: not hostvars[bootstrap_node].etcd_member.stat.exists
+
+- name: Reject occupied VIP even when ICMP is filtered
+  ansible.builtin.command: "ip neigh show to {{ api_vip }} dev {{ ansible_facts.default_ipv4.interface }}"
+  register: neighbor
+  failed_when: neighbor.rc != 0 or 'lladdr' in neighbor.stdout
+  changed_when: false
+  check_mode: false
+  when: not hostvars[bootstrap_node].etcd_member.stat.exists

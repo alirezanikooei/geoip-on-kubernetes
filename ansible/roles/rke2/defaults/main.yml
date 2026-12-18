@@ -1,0 +1,14 @@
+rke2_version: v1.35.11+rke2r1
+rke2_url: "https://github.com/rancher/rke2/releases/download/{{ rke2_version | replace('+', '%2B') }}"
+rke2_data: /var/lib/rancher/rke2
+rke2_kubectl: "{{ rke2_data }}/bin/kubectl --kubeconfig=/etc/rancher/rke2/rke2.yaml"
+rke2_artifacts:
+  - file: rke2.linux-amd64.tar.gz
+    dest: "/var/cache/rke2/{{ rke2_version }}.tar.gz"
+    sha: 3320f9e52a1a59489b93bc555c89905b1d94e8b44f4679efc8904ffcbb3b557b
+  - file: rke2-images-core.linux-amd64.tar.zst
+    dest: "{{ rke2_data }}/agent/images/rke2-images-core.linux-amd64.tar.zst"
+    sha: 47336e241b70a47378115157e036308f1f29eab0b4200b84ec3a9a6cc1759a57
+  - file: rke2-images-calico.linux-amd64.tar.zst
+    dest: "{{ rke2_data }}/agent/images/rke2-images-calico.linux-amd64.tar.zst"
+    sha: dd2addf31430e11e0bf3ad89af87bd992b1ba319f2abb67eed609f3c8a13bf42

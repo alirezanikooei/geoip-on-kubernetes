@@ -1,0 +1,56 @@
+- name: Configure server and registry endpoints
+  ansible.builtin.template:
+    src: "{{ item }}.j2"
+    dest: "/etc/rancher/rke2/{{ item }}"
+    mode: '0600'
+  loop: [config.yaml, registries.yaml]
+  register: server_config
+
+- name: Install the secure join token on additional servers only
+  ansible.builtin.copy:
+    dest: /etc/rancher/rke2/join-token
+    content: "{{ hostvars[bootstrap_node].server_token.content | b64decode | trim }}"
+    mode: '0600'
+  no_log: true
+  diff: false
+  when: inventory_hostname != bootstrap_node
+
+- name: Start this server and wait separately for readiness
+  ansible.builtin.systemd_service:
+    name: rke2-server
+    enabled: true
+    daemon_reload: true
+    state: "{{ 'restarted' if server_config.changed else 'started' }}"
+    no_block: true
+
+- name: Require local API and supervisor before advertising the VIP
+  ansible.builtin.command: /usr/local/sbin/check-rke2
+  register: local_ready
+  until: local_ready.rc == 0
+  retries: 120
+  delay: 5
+  changed_when: false
+
+- name: Enable health-tracked unicast VRRP
+  ansible.builtin.systemd_service:
+    name: keepalived
+    enabled: true
+    state: "{{ 'restarted' if vrrp_config.changed else 'started' }}"
+
+- name: Confirm the shared supervisor and API are reachable
+  ansible.builtin.wait_for:
+    host: "{{ api_vip }}"
+    port: "{{ item }}"
+    timeout: 90
+  loop: [9345, 6443]
+
+- name: Read generated secure server token into memory
+  ansible.builtin.slurp:
+    src: "{{ rke2_data }}/server/token"
+  register: server_token
+  no_log: true
+  when: inventory_hostname == bootstrap_node
+
+- name: Wait for this node to become Ready before proceeding
+  ansible.builtin.command: "{{ rke2_kubectl }} wait --for=condition=Ready node/{{ inventory_hostname }} --timeout=480s"
+  changed_when: false

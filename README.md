@@ -107,3 +107,15 @@ first boot. Treat initialized guest identity and network settings as fixed.
 Changing the JSON or key does not reconfigure a previously seeded guest.
 Terraform manages domain definitions only. Removing a VM leaves the LV and
 seed intact. All guests share one physical failure domain.
+
+## Kubernetes
+
+Review the [RKE2 deployment and recovery notes](docs/kubernetes.md) and
+[environment settings](terraform/environments/lab/cluster.yml). Reserve the
+VIP outside DHCP, then run these targets in order from the repository root.
+
+```bash
+make kubernetes-check
+make kubernetes
+make verify-kubernetes
+```

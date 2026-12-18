@@ -1,0 +1,47 @@
+- name: Verify the three-server RKE2 cluster
+  hosts: guests
+  become: true
+  gather_facts: false
+  any_errors_fatal: true
+  vars_files:
+    - "../../terraform/environments/{{ lookup('env', 'SRE_ENV', default='lab') }}/cluster.yml"
+    - ../roles/rke2/defaults/main.yml
+  tasks:
+    - name: Check local API and supervisor
+      ansible.builtin.command: /usr/local/sbin/check-rke2
+      changed_when: false
+    - name: Locate VIP
+      ansible.builtin.command: "ip -o -4 addr show to {{ api_vip }}/32"
+      changed_when: false
+      register: owner
+    - name: Require exactly one VIP owner
+      ansible.builtin.assert:
+        that: groups.guests | map('extract', hostvars, 'owner') | map(attribute='stdout') | reject('equalto', '') | list | length == 1
+      run_once: true
+    - name: Query API through VIP and validate etcd readiness
+      ansible.builtin.command: "{{ rke2_kubectl }} --server=https://{{ api_vip }}:6443 --request-timeout=10s get --raw=/readyz?verbose"
+      register: health
+      failed_when: health.rc != 0 or '[+]etcd ok' not in health.stdout
+      changed_when: false
+    - name: Confirm node readiness and etcd static pods
+      ansible.builtin.command: "{{ rke2_kubectl }} wait --for=condition=Ready {{ item }} --timeout=120s"
+      loop:
+        - "node/{{ inventory_hostname }}"
+        - "-n kube-system pod/etcd-{{ inventory_hostname }}"
+      changed_when: false
+    - name: Verify the Calico IPv4 pool
+      ansible.builtin.command: "{{ rke2_kubectl }} get ippools.crd.projectcalico.org -o json"
+      register: pools
+      changed_when: false
+      run_once: true
+    - ansible.builtin.assert:
+        that: (pools.stdout | from_json)['items'] | map(attribute='spec') | selectattr('cidr','equalto',pod_cidr) | selectattr('vxlanMode','equalto','Always') | list | length > 0
+      run_once: true
+    - name: List nodes
+      ansible.builtin.command: "{{ rke2_kubectl }} get nodes -o wide"
+      register: summary
+      changed_when: false
+      run_once: true
+    - ansible.builtin.debug:
+        var: summary.stdout_lines
+      run_once: true

@@ -1,0 +1,54 @@
+- name: Inspect all guests before changing any node
+  hosts: guests
+  become: true
+  any_errors_fatal: true
+  vars_files: &config
+    - "../../terraform/environments/{{ lookup('env', 'SRE_ENV', default='lab') }}/cluster.yml"
+  tasks:
+    - ansible.builtin.import_role:
+        name: rke2
+        tasks_from: preflight
+    - name: Separate initial server and additional servers
+      ansible.builtin.group_by:
+        key: "{{ 'initial' if inventory_hostname == bootstrap_node else 'additional' }}"
+      changed_when: false
+
+- name: Stage packages and pinned images before bootstrap
+  hosts: guests
+  gather_facts: false
+  become: true
+  any_errors_fatal: true
+  vars_files: *config
+  tasks:
+    - ansible.builtin.import_role:
+        name: rke2
+        tasks_from: prepare
+      when: not ansible_check_mode
+
+- name: Bootstrap the initial server locally before enabling the VIP
+  hosts: initial
+  order: inventory
+  serial: 1
+  gather_facts: false
+  become: true
+  any_errors_fatal: true
+  vars_files: *config
+  tasks:
+    - ansible.builtin.import_role:
+        name: rke2
+        tasks_from: server
+      when: not ansible_check_mode
+
+- name: Join remaining servers through the VIP
+  hosts: additional
+  order: inventory
+  serial: 1
+  gather_facts: false
+  become: true
+  any_errors_fatal: true
+  vars_files: *config
+  tasks:
+    - ansible.builtin.import_role:
+        name: rke2
+        tasks_from: server
+      when: not ansible_check_mode

@@ -1,0 +1,7 @@
+bootstrap_node: sre-node-01
+api_vip: 192.168.1.200
+vrrp_id: 51
+pod_cidr: 10.244.0.0/16
+service_cidr: 10.96.0.0/16
+cluster_dns: 10.96.0.10
+docker_mirror: https://docker.arvancloud.ir
