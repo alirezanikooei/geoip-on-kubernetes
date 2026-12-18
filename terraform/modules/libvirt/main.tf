@@ -16,8 +16,9 @@ resource "libvirt_domain" "node" {
     firmware     = "efi"
     firmware_info = {
       features = [
-        { name = "secure-boot", enabled = "no" },
-        { name = "enrolled-keys", enabled = "no" }
+        # Match libvirt XML order because the provider compares by list index.
+        { name = "enrolled-keys", enabled = "no" },
+        { name = "secure-boot", enabled = "no" }
       ]
     }
   }
