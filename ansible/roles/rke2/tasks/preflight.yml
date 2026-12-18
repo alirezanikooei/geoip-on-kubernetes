@@ -50,6 +50,7 @@
       - (lookup('template', 'config.yaml.j2') | from_yaml)['node-ip'] == ansible_host
       - (lookup('template', 'registries.yaml.j2') | from_yaml).mirrors['docker.io'].endpoint[0] == docker_mirror
       - api_vip in lookup('template', 'keepalived.conf.j2')
+      - lookup('template', 'keepalived.conf.j2').count('{') == lookup('template', 'keepalived.conf.j2').count('}')
 - name: Inspect cluster initialization state
   ansible.builtin.stat:
     path: "{{ rke2_data }}/server/db/etcd/member"
