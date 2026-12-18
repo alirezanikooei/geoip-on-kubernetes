@@ -82,3 +82,58 @@ before rerunning. Check for an existing cluster before changing bootstrap_node.
 Never remove the etcd data directory to resolve a join timeout. Local snapshots
 run every 12 hours with five retained. For disaster recovery, store snapshots
 and the matching server token securely off-host and test restoration.
+
+## Reuse the RKE2 archives
+
+Run `make cache-rke2` while the Terraform inventory and an installed guest
+are available. The helper uses Python 3.11+, PyYAML, SSH with host key checking
+and passwordless sudo. It streams the three release archives from the first
+node by name, verifies SHA-256 against the role pins and atomically installs
+each file in `.cache/rke2/<version>/` on the controller. To choose another
+source run `make cache-rke2 RKE2_CACHE_NODE=sre-node-02`. A repeat run checks
+existing cache entries and fetches only missing or invalid ones.
+
+The cache is ignored by Git. Keep a separate copy before removing the checkout
+or running git clean with ignored files. No tokens or kubeconfigs are cached.
+After guest provisioning choose one mode.
+
+```bash
+make kubernetes-check RKE2_SOURCE=local
+make kubernetes RKE2_SOURCE=local
+make verify-kubernetes
+```
+
+Local mode verifies all controller files before installation, copies them by
+SSH to fresh guests and checks destination hashes before extraction.
+Missing or invalid cache entries stop the run. The default
+`make kubernetes RKE2_SOURCE=internet` downloads pinned GitHub releases on
+fresh guests. Both paths skip staging on servers with RKE2 already installed.
+Debian APT, the base VM image and later application images have separate
+network requirements. This cache alone does not provide an offline rebuild.
+
+Terraform destroy removes VM definitions but preserves the independently
+managed LVs with guest OS and cluster state. Reattaching them resumes the old
+installation. A clean rebuild needs new blank disks and corresponding seed
+media. Preserve cluster backups and the server token separately.
+
+## Node-local administration
+
+For an existing cluster run `make root-kubectl-check` followed by
+`make root-kubectl`. New installations include this play automatically.
+It links /usr/local/bin/kubectl to the RKE2 client and /root/.kube/config
+to /etc/rancher/rke2/rke2.yaml on each server. Conflicting paths are refused.
+The admin kubeconfig stays on the server and uses its loopback API endpoint.
+If the local API fails, connect to another healthy server.
+
+```bash
+ssh debian@192.168.1.201
+sudo -i
+kubectl get nodes -o wide
+kubectl get pods -A
+```
+
+Use this privileged path for lab administration. The SSH account with
+passwordless sudo effectively has cluster-admin access. No firewall rules
+are changed by this play. For routine production access prefer individual
+short-lived identities, scoped RBAC, audit logging and a private management
+network. CI should have its own narrowly scoped deployment identity.

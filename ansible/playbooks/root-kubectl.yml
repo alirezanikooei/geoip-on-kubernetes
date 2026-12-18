@@ -1,0 +1,57 @@
+- name: Enable root kubectl on each RKE2 server
+  hosts: guests
+  gather_facts: false
+  become: true
+  any_errors_fatal: true
+  vars:
+    kubectl_links:
+      - src: /var/lib/rancher/rke2/bin/kubectl
+        dest: /usr/local/bin/kubectl
+      - src: /etc/rancher/rke2/rke2.yaml
+        dest: /root/.kube/config
+  tasks:
+    - name: Inspect RKE2 files without reading credentials
+      ansible.builtin.stat:
+        path: "{{ item.src }}"
+        get_checksum: false
+        follow: true
+      register: sources
+      loop: "{{ kubectl_links }}"
+    - name: Require executable kubectl and private admin credentials
+      ansible.builtin.assert:
+        that:
+          - sources.results[0].stat.executable | default(false)
+          - sources.results[1].stat.isreg | default(false)
+          - sources.results[1].stat.uid == 0
+          - sources.results[1].stat.mode == '0600'
+    - name: Refuse to replace an unrelated binary or kubeconfig
+      ansible.builtin.stat:
+        path: "{{ item.dest }}"
+        get_checksum: false
+        follow: false
+      loop: "{{ kubectl_links }}"
+      register: target
+      failed_when: >-
+        target.stat.exists and not
+        (target.stat.islnk and target.stat.lnk_target == item.src)
+    - name: Restrict the root kubeconfig directory
+      ansible.builtin.file:
+        path: /root/.kube
+        state: directory
+        owner: root
+        group: root
+        mode: '0700'
+    - name: Link to the current RKE2 binary and admin configuration
+      ansible.builtin.file:
+        state: link
+        src: "{{ item.src }}"
+        dest: "{{ item.dest }}"
+        follow: false
+      loop: "{{ kubectl_links }}"
+    - name: Verify root shell access with default configuration
+      ansible.builtin.command: /usr/local/bin/kubectl --request-timeout=10s get --raw=/readyz
+      environment:
+        HOME: /root
+        KUBECONFIG: ""
+      changed_when: false
+      when: not ansible_check_mode

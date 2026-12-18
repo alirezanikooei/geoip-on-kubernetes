@@ -45,3 +45,14 @@ kubernetes: check-config
 
 verify-kubernetes: check-config
 	$(K8S) playbooks/verify-kubernetes.yml
+
+export RKE2_SOURCE ?= internet
+.PHONY: cache-rke2 root-kubectl-check root-kubectl
+cache-rke2: check-config
+	python3 scripts/cache-rke2.py
+
+root-kubectl-check: check-config
+	$(K8S) playbooks/root-kubectl.yml --check
+
+root-kubectl: check-config
+	$(K8S) playbooks/root-kubectl.yml

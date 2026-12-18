@@ -119,3 +119,8 @@ make kubernetes-check
 make kubernetes
 make verify-kubernetes
 ```
+
+For rebuilds, run `make cache-rke2` before retiring the guests and select
+`make kubernetes RKE2_SOURCE=local` on fresh guests. Use `make root-kubectl`
+to configure an existing cluster for node-local administration.
+See the [cache and access instructions](docs/kubernetes.md#reuse-the-rke2-archives).

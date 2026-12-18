@@ -52,3 +52,7 @@
         name: rke2
         tasks_from: server
       when: not ansible_check_mode
+
+- name: Configure root access after bootstrap
+  ansible.builtin.import_playbook: root-kubectl.yml
+  when: not ansible_check_mode

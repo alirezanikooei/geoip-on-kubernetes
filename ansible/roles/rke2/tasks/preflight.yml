@@ -79,3 +79,30 @@
   changed_when: false
   check_mode: false
   when: not hostvars[bootstrap_node].etcd_member.stat.exists
+
+- name: Select a supported artifact source
+  ansible.builtin.assert:
+    that: rke2_source in ['internet', 'local']
+  run_once: true
+
+- name: Check controller archives before making guest changes
+  when: rke2_source == 'local'
+  run_once: true
+  delegate_to: localhost
+  become: false
+  block:
+    - name: Hash the controller cache
+      ansible.builtin.stat:
+        path: "{{ rke2_cache }}/{{ item.file }}"
+        checksum_algorithm: sha256
+      loop: "{{ rke2_artifacts }}"
+      loop_control:
+        label: "{{ item.file }}"
+      register: cached_archives
+    - name: Fail closed if any local archive is missing or corrupt
+      ansible.builtin.assert:
+        that: item.stat.checksum | default('') == item.item.sha
+        fail_msg: "Missing or invalid {{ item.item.file }}. Restore it with make cache-rke2 before rebuilding."
+      loop: "{{ cached_archives.results }}"
+      loop_control:
+        label: "{{ item.item.file }}"

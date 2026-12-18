@@ -59,7 +59,27 @@
     label: "{{ item.file }}"
   retries: 3
   delay: 10
-  when: not binary.stat.exists
+  when: not binary.stat.exists and rke2_source == 'internet'
+
+- name: Stage and verify archives over SSH without contacting GitHub
+  when: not binary.stat.exists and rke2_source == 'local'
+  block:
+    - name: Transfer the selected release from the controller
+      ansible.builtin.copy:
+        src: "{{ rke2_cache }}/{{ item.file }}"
+        dest: "{{ item.dest }}"
+        mode: '0600'
+      loop: "{{ rke2_artifacts }}"
+      loop_control:
+        label: "{{ item.file }}"
+    - name: Require pinned SHA-256 values on the destination
+      ansible.builtin.command: "sha256sum -- {{ item.dest }}"
+      loop: "{{ rke2_artifacts }}"
+      loop_control:
+        label: "{{ item.file }}"
+      register: archive_hash
+      changed_when: false
+      failed_when: archive_hash.rc != 0 or archive_hash.stdout.split()[0] != item.sha
 
 - name: Install upstream binary and systemd units
   ansible.builtin.unarchive:
