@@ -2,12 +2,12 @@
   ansible.builtin.set_fact:
     user_data: "{{ lookup('template', 'templates/user-data.j2') }}"
     network_config: "{{ lookup('template', 'templates/network-config.j2') }}"
-    seed: "{{ lab_config.seed_dir }}/{{ node }}.iso"
+    seed: "{{ site.seed_dir }}/{{ node }}.iso"
 - name: Check rendered YAML and MAC mapping
   ansible.builtin.assert:
     that:
       - (user_data | from_yaml).hostname == node
-      - (network_config | from_yaml).ethernets.lan.match.macaddress == lab_config.nodes[node].mac
+      - (network_config | from_yaml).ethernets.lan.match.macaddress == site.nodes[node].mac
 - name: Check for existing seed
   ansible.builtin.stat:
     path: "{{ seed }}"

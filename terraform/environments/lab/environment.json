@@ -1,0 +1,42 @@
+{
+  "hypervisor": "bazinga",
+  "ansible_user": "root",
+  "guest_user": "debian",
+  "pool": "pool-2",
+  "image": {
+    "cache": "/downloads",
+    "url": "https://cloud.debian.org/images/cloud/trixie/20261217-2695/debian-13-generic-amd64-20261217-2695.qcow2",
+    "sha512": "9f1a8c1fbca490070086a4c815400a9e6da6815aabe14cc855f295177feb51b4d24eb88beeafcd8979231f7b0571b03cea264aa4a1c4eb8e18fcbcf8fb953c96"
+  },
+  "vg": "fast-vg",
+  "bridge": "br0",
+  "gateway": "192.168.1.1",
+  "prefix": 24,
+  "dns": [
+    "192.168.1.1"
+  ],
+  "seed_dir": "/var/lib/libvirt/images/sre-seeds",
+  "nodes": {
+    "sre-node-01": {
+      "ip": "192.168.1.201",
+      "mac": "52:54:00:ab:01:01",
+      "vcpu": 3,
+      "memory_mib": 8192,
+      "disk_gib": 60
+    },
+    "sre-node-02": {
+      "ip": "192.168.1.202",
+      "mac": "52:54:00:ab:01:02",
+      "vcpu": 3,
+      "memory_mib": 8192,
+      "disk_gib": 60
+    },
+    "sre-node-03": {
+      "ip": "192.168.1.203",
+      "mac": "52:54:00:ab:01:03",
+      "vcpu": 3,
+      "memory_mib": 8192,
+      "disk_gib": 60
+    }
+  }
+}

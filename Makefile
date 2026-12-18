@@ -1,31 +1,36 @@
+export SRE_ENV ?= lab
+TF = terraform -chdir=terraform/environments/$(SRE_ENV)
+
+.PHONY: check-config
+check-config:
+	python3 scripts/check-environment.py
+
 .PHONY: bootstrap-check bootstrap
-bootstrap-check:
+bootstrap-check: check-config
 	cd ansible && ansible-playbook playbooks/bootstrap-hypervisor.yml --check
 
-bootstrap:
+bootstrap: check-config
 	cd ansible && ansible-playbook playbooks/bootstrap-hypervisor.yml
 
-TF = terraform -chdir=terraform/environments/lab
-export TF_VAR_libvirt_uri ?= qemu+sshcmd://bazinga/system
 
 .PHONY: guest-check guests init plan provision
-guest-check:
+guest-check: check-config
 	cd ansible && ansible-playbook playbooks/prepare-guests.yml --check
 
-guests:
+guests: check-config
 	cd ansible && ansible-playbook playbooks/prepare-guests.yml
 
-init:
+init: check-config
 	$(TF) init -input=false
 	$(TF) validate
 
 plan: init
-	$(TF) plan -input=false -out=lab.tfplan
+	$(TF) plan -input=false -out=review.tfplan
 
-provision:
+provision: check-config
 	cd ansible && ansible-playbook playbooks/prepare-guests.yml --check -e require_prepared=true
-	$(TF) apply -input=false lab.tfplan
+	$(TF) apply -input=false review.tfplan
 
 .PHONY: verify
-verify:
+verify: check-config
 	cd ansible && ansible-playbook -i ../scripts/guest-inventory.py playbooks/verify-guests.yml

@@ -3,10 +3,8 @@
   gather_facts: false
   become: true
   vars:
-    image_build: "20261217-2695"
-    image_name: "debian-13-generic-amd64-{{ image_build }}.qcow2"
-    image_sha512: "9f1a8c1fbca490070086a4c815400a9e6da6815aabe14cc855f295177feb51b4d24eb88beeafcd8979231f7b0571b03cea264aa4a1c4eb8e18fcbcf8fb953c96"
-    image_path: "{{ image_cache }}/{{ image_name }}"
+    image_cache: "{{ site.image.cache }}"
+    image_path: "{{ image_cache }}/{{ site.image.url | basename }}"
     guest_key: "{{ lookup('file', lookup('env', 'GUEST_PUBLIC_KEY', default='~/.ssh/id_ed25519.pub')) | trim }}"
   roles:
     - libvirt_storage
@@ -16,12 +14,12 @@
         that:
           - missing_nodes | length == 0
           - guest_key is match('^ssh-ed25519 [A-Za-z0-9+/=]+( |$)')
-          - lab_config.seed_dir is match('^/var/lib/libvirt/images/[a-zA-Z0-9_-]+$')
-          - lab_config.bridge is match('^[a-zA-Z0-9_-]+$')
+          - site.seed_dir is match('^/var/lib/libvirt/images/[a-zA-Z0-9_-]+$')
+          - site.bridge is match('^[a-zA-Z0-9_-]+$')
     - name: Confirm bridge and guest preparation utilities
       ansible.builtin.command: "{{ item }}"
       loop:
-        - "test -d /sys/class/net/{{ lab_config.bridge }}/bridge"
+        - "test -d /sys/class/net/{{ site.bridge }}/bridge"
         - "qemu-img --version"
         - "xorriso -version"
         - "mountpoint {{ image_cache }}"
@@ -42,15 +40,15 @@
         loop_var: node
     - name: Fetch and verify the dated Debian generic image
       ansible.builtin.get_url:
-        url: "https://cloud.debian.org/images/cloud/trixie/{{ image_build }}/{{ image_name }}"
+        url: "{{ site.image.url }}"
         dest: "{{ image_path }}"
-        checksum: "sha512:{{ image_sha512 }}"
+        checksum: "sha512:{{ site.image.sha512 }}"
         mode: '0644'
         timeout: 120
       when: pending | length > 0 and not ansible_check_mode
     - name: Create directory for small seed ISOs
       ansible.builtin.file:
-        path: "{{ lab_config.seed_dir }}"
+        path: "{{ site.seed_dir }}"
         state: directory
         mode: '0755'
       when: not ansible_check_mode

@@ -1,5 +1,0 @@
-storage_gib: 60
-storage_nodes:
-  - sre-node-01
-  - sre-node-02
-  - sre-node-03

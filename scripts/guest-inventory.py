@@ -1,13 +1,14 @@
 #!/usr/bin/env python3
 """Read Terraform state outputs as an Ansible dynamic inventory."""
 import json
+import os
 import subprocess
 from pathlib import Path
 
 root = Path(__file__).resolve().parents[1]
 nodes = json.loads(subprocess.check_output(
     ["terraform", "output", "-json", "nodes"],
-    cwd=root / "terraform/environments/lab",
+    cwd=root / "terraform/environments" / os.environ.get("SRE_ENV", "lab"),
 ))
 if not nodes:
     raise SystemExit("No Terraform nodes found")

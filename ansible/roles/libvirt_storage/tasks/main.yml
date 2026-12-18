@@ -7,7 +7,12 @@
       - storage_nodes | length > 0
       - storage_nodes | unique | length == storage_nodes | length
       - storage_nodes | reject('match', '^[a-zA-Z0-9][a-zA-Z0-9_-]{0,62}$') | list | length == 0
-      - storage_gib is integer and storage_gib > 0
+      - storage_nodes | difference(storage_sizes.keys() | list) | length == 0
+
+- name: Require positive integer disk sizes
+  ansible.builtin.assert:
+    that: storage_sizes[item] is integer and storage_sizes[item] > 0
+  loop: "{{ storage_nodes }}"
 
 - name: Verify the logical pool maps to the expected volume group
   ansible.builtin.command:
@@ -48,7 +53,7 @@
   ansible.builtin.assert:
     that:
       - item.lv_tags.split(",") | sort in [["sre_managed"], ["sre_debian13", "sre_managed"]]
-      - item.lv_size | int == storage_gib * 1073741824
+      - item.lv_size | int == storage_sizes[item.lv_name] * 1073741824
       - item.lv_attr[0:2] == '-w' and item.lv_attr[4] == 'a'
   loop: "{{ existing_lvs | selectattr('lv_name', 'in', storage_nodes) | list }}"
   loop_control:
@@ -63,12 +68,12 @@
 - name: Check capacity for all missing disks
   ansible.builtin.assert:
     that:
-      - vg_free.stdout | int >= missing_nodes | length * storage_gib * 1073741824
-    success_msg: "Missing LVs in {{ storage_vg }} at {{ storage_gib }} GiB each = {{ missing_nodes }}"
+      - vg_free.stdout | int >= (missing_nodes | map('extract', storage_sizes) | sum) * 1073741824
+    success_msg: "Missing LVs in {{ storage_vg }} = {{ missing_nodes }}"
 
 - name: Allocate one thick raw LV per missing node
   ansible.builtin.command: >-
-    lvcreate --addtag sre_managed --size {{ storage_gib }}G
+    lvcreate --addtag sre_managed --size {{ storage_sizes[item] }}G
     --name {{ item }} {{ storage_vg }}
   loop: "{{ missing_nodes }}"
   when: not ansible_check_mode
