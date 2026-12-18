@@ -16,6 +16,7 @@ variable "nodes" {
     vcpu       = number
     memory_mib = number
     disk_path  = string
+    data_path  = optional(string)
     seed_path  = string
   }))
 
@@ -31,6 +32,15 @@ variable "nodes" {
       )
     ])
     error_message = "Use valid hostnames, positive integer CPU and RAM, IPv4, lowercase QEMU MACs and absolute device paths."
+  }
+
+  validation {
+    condition = alltrue([for n in var.nodes : n.data_path == null ? true : (
+      startswith(n.data_path, "/dev/") &&
+      !contains([for other in var.nodes : other.disk_path], n.data_path) &&
+      length([for other in var.nodes : other if other.data_path == n.data_path]) == 1
+    )])
+    error_message = "Data devices must be unique and separate from root devices."
   }
 
   validation {

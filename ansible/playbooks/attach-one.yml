@@ -1,0 +1,44 @@
+- name: Verify the running and persistent definitions point to the correct disks
+  ansible.builtin.command:
+    argv:
+      - /usr/bin/python3
+      - -c
+      - |
+        import subprocess, sys, xml.etree.ElementTree as ET
+        name, path, serial = sys.argv[1:]
+        def virsh(*args):
+            return subprocess.check_output(['virsh','-c','qemu:///system',*args],text=True)
+        if virsh('domstate',name).strip() != 'running':
+            sys.exit('Expected running domain')
+        for domain in virsh('list','--all','--name').split():
+            for opt in ([],['--inactive']):
+                disks = ET.fromstring(virsh('dumpxml',domain,*opt)).findall('devices/disk')
+                targets = {d.find('target').get('dev'): d for d in disks}
+                for dev,d in targets.items():
+                    src = d.find('source')
+                    if src is not None and src.get('dev') == path and (name, 'vdb') != (domain,dev):
+                        sys.exit('Data disk already attached elsewhere')
+                if name != domain:
+                    continue
+                if targets['vda'].find('source').get('dev') != path.removesuffix('-data'):
+                    sys.exit('Unexpected OS disk')
+                d = targets.get('vdb')
+                if d is not None and (d.find('source').get('dev') != path or d.findtext('serial') != serial):
+                    sys.exit('Refusing to overwrite an existing disk')
+                print('present' if d is not None else 'absent')
+      - "{{ node }}"
+      - "{{ disk_path }}"
+      - "{{ disk_serial }}"
+  register: disk_state
+  changed_when: false
+  check_mode: false
+  failed_when: disk_state.rc != 0 or disk_state.stdout_lines | length != 2
+
+- name: Attach to live and persistent domain without restarting etcd
+  ansible.builtin.command: >-
+    virsh -c qemu:///system attach-disk {{ node }} {{ disk_path }} vdb
+    --sourcetype block --targetbus virtio --driver qemu --subdriver raw --cache none --serial {{ disk_serial }}
+    {{ '--live' if disk_state.stdout_lines[0] == 'absent' else '' }}
+    {{ '--config' if disk_state.stdout_lines[1] == 'absent' else '' }}
+  when: "'absent' in disk_state.stdout_lines"
+  changed_when: true

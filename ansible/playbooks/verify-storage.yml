@@ -1,0 +1,94 @@
+- name: Test write and remount on each node with disposable claims
+  hosts: guests
+  gather_facts: false
+  become: true
+  any_errors_fatal: true
+  vars_files:
+    - ../roles/rke2/defaults/main.yml
+  tasks:
+    - name: Verify the production class before creating the test class
+      ansible.builtin.command: "{{ rke2_kubectl }} get sc local-lvm -o json"
+      register: sc
+      changed_when: false
+      run_once: true
+    - name: Require retained, topology-aware LVM storage
+      ansible.builtin.assert:
+        that:
+          - (sc.stdout | from_json).reclaimPolicy == 'Retain'
+          - (sc.stdout | from_json).volumeBindingMode == 'WaitForFirstConsumer'
+          - (sc.stdout | from_json).provisioner == 'local.csi.openebs.io'
+          - (sc.stdout | from_json).parameters.volgroup == 'k8s-vg'
+      run_once: true
+    - name: Create temporary class with identical parameters and automatic cleanup
+      ansible.builtin.command:
+        cmd: "{{ rke2_kubectl }} create -f - -o jsonpath={.metadata.name}"
+        stdin: |
+          apiVersion: storage.k8s.io/v1
+          kind: StorageClass
+          metadata:
+            generateName: lvm-smoke-
+          provisioner: local.csi.openebs.io
+          parameters: {{ (sc.stdout | from_json).parameters | to_json }}
+          volumeBindingMode: WaitForFirstConsumer
+          reclaimPolicy: Delete
+      register: test_class
+      run_once: true
+      changed_when: true
+    - name: Test separate writer and reader pods
+      ansible.builtin.shell: |
+        set -eu
+        k() { {{ rke2_kubectl }} -n openebs "$@"; }
+        name="{{ test_class.stdout }}-{{ inventory_hostname | hash('sha1') | truncate(10, true, '') }}"
+        k create -f - <<EOF
+        apiVersion: v1
+        kind: PersistentVolumeClaim
+        metadata:
+          name: $name
+        spec:
+          storageClassName: {{ test_class.stdout }}
+          accessModes: [ReadWriteOnce]
+          resources:
+            requests:
+              storage: 128Mi
+        EOF
+        for phase in writer reader; do
+          k create -f - <<EOF
+        apiVersion: v1
+        kind: Pod
+        metadata:
+          name: $name-$phase
+        spec:
+          restartPolicy: Never
+          automountServiceAccountToken: false
+          nodeSelector:
+            kubernetes.io/hostname: {{ inventory_hostname }}
+          containers:
+          - name: test
+            image: docker.io/rancher/klipper-helm:v0.14.0-build20261117
+            imagePullPolicy: Never
+            command: ["/bin/sh", "-ec"]
+            args:
+              - |
+                if [ "$phase" = writer ]; then
+                  echo "$name" > /data/check
+                else
+                  grep -Fx "$name" /data/check
+                fi
+            volumeMounts:
+              - {name: data, mountPath: /data}
+          volumes:
+          - name: data
+            persistentVolumeClaim:
+              claimName: $name
+        EOF
+          k wait --for=jsonpath='{.status.phase}'=Succeeded pod/$name-$phase --timeout=150s
+          k delete pod "$name-$phase" --timeout=60s
+        done
+        pv=$(k get pvc "$name" -o jsonpath='{.spec.volumeName}')
+        k delete pvc "$name" --timeout=90s
+        k wait --for=delete pv/"$pv" --timeout=120s
+      changed_when: true
+    - name: Remove only this run's test class
+      ansible.builtin.command: "{{ rke2_kubectl }} delete storageclass {{ test_class.stdout }}"
+      run_once: true
+      changed_when: true

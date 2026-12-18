@@ -29,6 +29,8 @@ def validate(site):
     require(isinstance(site["dns"], list) and site["dns"], "DNS list")
     for server in site["dns"]:
         ipaddress.IPv4Address(server)
+    require(type(site["data_disk_gib"]) is int and site["data_disk_gib"] > 0, "data_disk_gib")
+    require(not set(site["nodes"]).intersection(n+"-data" for n in site["nodes"]), "disk name collision")
     macs = set()
     require(site["nodes"], "at least one node required")
     for name, node in site["nodes"].items():

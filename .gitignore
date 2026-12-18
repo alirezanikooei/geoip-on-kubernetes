@@ -9,3 +9,4 @@ crash*.log
 .env
 
 .cache/rke2/
+.cache/storage/

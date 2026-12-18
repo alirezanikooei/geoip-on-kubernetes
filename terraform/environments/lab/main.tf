@@ -15,6 +15,7 @@ module "cluster" {
   nodes = {
     for name, node in local.site.nodes : name => merge(node, {
       disk_path = "/dev/${local.site.vg}/${name}"
+      data_path = "/dev/${local.site.vg}/${name}-data"
       seed_path = "${local.site.seed_dir}/${name}.iso"
     })
   }

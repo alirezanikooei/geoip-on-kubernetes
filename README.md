@@ -48,7 +48,7 @@ The virsh SSH transport uses a different scheme from the Terraform provider.
 Check pool paths and free space before selecting a disk location. Pools can
 share one underlying filesystem, so avoid adding their capacities together.
 
-## Bootstrap one raw root disk per VM
+## Bootstrap root and data disks
 
 The lab inventory uses the SSH alias `bazinga`, root, and the existing logical
 libvirt pool `pool-2` backed by `fast-vg`. Adapt these in
@@ -58,15 +58,15 @@ an active logical pool and system libvirt with virsh.
 
 From the repository root run `make bootstrap-check` for read-only checks.
 Review the missing disks before running `make bootstrap`. This reserves three
-60 GiB thick LVs (180 GiB total), refreshes the pool and verifies each path.
+60 GiB root LVs and three 30 GiB data LVs (270 GiB total), refreshes the pool and verifies each path.
 The shared lab configuration in `terraform/environments/lab/environment.json` maps each
 VM name directly to its own block device, e.g. /dev/fast-vg/sre-node-01.
 
 Ansible owns these disks. Terraform attaches them as raw block devices.
-No host filesystem or shared mount is needed. The disks start blank and
+No host filesystem or shared mount is needed. The root disks start blank and
 require a guest image before boot. Keep them across VM replacement. The role
 does not resize, format or delete disks. Reserve the sre_managed tag for
-these volumes. Repeat `make bootstrap` to verify convergence (changed=0).
+these root volumes and sre_data for data volumes. Repeat `make bootstrap` to verify convergence (changed=0).
 
 ## Provision Debian guests
 
@@ -124,3 +124,8 @@ For rebuilds, run `make cache-rke2` before retiring the guests and select
 `make kubernetes RKE2_SOURCE=local` on fresh guests. Use `make root-kubectl`
 to configure an existing cluster for node-local administration.
 See the [cache and access instructions](docs/kubernetes.md#reuse-the-rke2-archives).
+
+## Persistent storage
+
+See [OpenEBS LVM deployment and verification](docs/storage.md) for running clusters
+and fresh builds. Use the live attachment procedure for existing RKE2 nodes.

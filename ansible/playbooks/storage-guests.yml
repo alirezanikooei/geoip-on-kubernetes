@@ -1,0 +1,56 @@
+- name: Prepare dedicated guest volume groups
+  hosts: guests
+  gather_facts: false
+  become: true
+  any_errors_fatal: true
+  vars:
+    site: "{{ lookup('file', playbook_dir ~ '/../../terraform/environments/' ~ lookup('env','SRE_ENV',default='lab') ~ '/environment.json') | from_json }}"
+    disk: "/dev/disk/by-id/virtio-k8s-{{ (inventory_hostname | hash('sha256'))[:12] }}"
+  tasks:
+    - name: Require existing device with correct serial, size and no partitions
+      ansible.builtin.command: "lsblk -brn -o TYPE,SIZE,SERIAL {{ disk }}"
+      register: device
+      changed_when: false
+      failed_when: >-
+        device.rc != 0 or device.stdout_lines[0].split() !=
+        ['disk', (site.data_disk_gib * 1073741824) | string, 'k8s-' ~ (inventory_hostname | hash('sha256'))[:12]]
+        or 'part ' in device.stdout
+    - name: Install LVM tooling
+      ansible.builtin.apt:
+        name: lvm2
+        state: present
+        update_cache: true
+        cache_valid_time: 3600
+    - name: Load snapshot support
+      ansible.builtin.command:
+        cmd: modprobe dm_snapshot
+        creates: /sys/module/dm_snapshot
+    - name: Persist snapshot module
+      ansible.builtin.copy:
+        dest: /etc/modules-load.d/openebs.conf
+        content: "dm_snapshot\n"
+        mode: '0644'
+    - name: Inspect guest LVM membership
+      ansible.builtin.command: pvs --reportformat json -o pv_name,vg_name
+      register: members
+      changed_when: false
+    - name: Resolve serial-based device link
+      ansible.builtin.command: "readlink -e {{ disk }}"
+      changed_when: false
+      register: resolved
+    - name: Find members of target VG
+      ansible.builtin.set_fact:
+        vg_members: "{{ (members.stdout | from_json).report[0].pv | selectattr('vg_name','equalto','k8s-vg') | map(attribute='pv_name') | list }}"
+    - name: Reject an existing VG on a different disk
+      ansible.builtin.assert:
+        that: vg_members == [] or vg_members == [resolved.stdout]
+    - name: Refuse signatures or active mappings before initialization
+      ansible.builtin.command: "wipefs --no-act --noheadings --output TYPE {{ disk }}"
+      register: signatures
+      changed_when: false
+      failed_when: signatures.rc != 0 or signatures.stdout | trim != '' or device.stdout_lines | length != 1
+      when: not vg_members
+    - name: Initialize only new blank disks without force
+      ansible.builtin.command: "vgcreate k8s-vg {{ disk }}"
+      when: not vg_members
+      changed_when: true

@@ -1,0 +1,13 @@
+apiVersion: storage.k8s.io/v1
+kind: StorageClass
+metadata:
+  name: local-lvm
+provisioner: local.csi.openebs.io
+parameters:
+  storage: "lvm"
+  volgroup: "k8s-vg"
+  fsType: "ext4"
+  thinProvision: "no"
+allowVolumeExpansion: true
+volumeBindingMode: WaitForFirstConsumer
+reclaimPolicy: Retain

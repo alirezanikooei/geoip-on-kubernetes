@@ -1,0 +1,10 @@
+- name: Allocate separate host LVs for guest storage
+  hosts: hypervisors
+  gather_facts: false
+  become: true
+  vars:
+    storage_data: true
+    storage_nodes: "{{ site.nodes.keys() | map('regex_replace', '$', '-data') | list }}"
+    storage_sizes: "{{ dict(storage_nodes | zip([site.data_disk_gib] * (storage_nodes | length))) }}"
+  roles:
+    - libvirt_storage
