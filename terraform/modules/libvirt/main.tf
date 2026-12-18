@@ -8,8 +8,19 @@ resource "libvirt_domain" "node" {
   memory_unit = "MiB"
   vcpu        = each.value.vcpu
   cpu         = { mode = "host-passthrough" }
-  features    = { acpi = true }
-  os          = { type = "hvm", type_arch = "x86_64", type_machine = "q35" }
+  features    = { acpi = true, apic = {} }
+  os = {
+    type         = "hvm"
+    type_arch    = "x86_64"
+    type_machine = "q35"
+    firmware     = "efi"
+    firmware_info = {
+      features = [
+        { name = "secure-boot", enabled = "no" },
+        { name = "enrolled-keys", enabled = "no" }
+      ]
+    }
+  }
   devices = {
     disks = [
       {
