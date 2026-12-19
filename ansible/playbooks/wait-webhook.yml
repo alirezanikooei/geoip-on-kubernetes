@@ -1,0 +1,22 @@
+- name: Wait for the receiver to log the {{ phase }} notification
+  ansible.builtin.shell: |
+    set -eu
+    deadline=$(( $(date +%s) + 240 ))
+    while true; do
+      logs=$({{ k }} logs {{ test_name | quote }} --request-timeout=10s)
+      if printf '%s\n' "$logs" | grep -Fxq "received {{ phase }}"; then
+        exit 0
+      fi
+      if [ "$(date +%s)" -ge "$deadline" ]; then
+        printf 'Timed out waiting for {{ phase }}. Receiver logs:\n%s\n' "$logs" >&2
+        exit 1
+      fi
+      sleep 5
+    done
+  changed_when: false
+  run_once: true
+
+- name: Record webhook delivery before cleanup
+  ansible.builtin.debug:
+    msg: "{{ test_name }} received {{ phase }}"
+  run_once: true

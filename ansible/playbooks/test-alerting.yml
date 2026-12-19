@@ -22,13 +22,10 @@
         - name: Wait for the webhook receiver
           ansible.builtin.command: "{{ k }} wait --for=condition=Ready pod/{{ test_name }} --timeout=240s"
           changed_when: false
-        - name: Confirm firing webhook
-          ansible.builtin.command: "{{ k }} logs {{ test_name }}"
-          register: firing
-          until: firing.rc == 0 and 'received firing' in firing.stdout_lines
-          retries: 48
-          delay: 5
-          changed_when: false
+        - name: Wait for firing webhook (up to 4 minutes)
+          ansible.builtin.import_tasks: wait-webhook.yml
+          vars:
+            phase: firing
         - name: Clear the condition without deleting the rule
           ansible.builtin.command:
             argv: "{{ k.split() + ['patch','prometheusrule',test_name,'--type=json','-p', patch | to_json] }}"
@@ -36,13 +33,10 @@
             patch:
               - {op: replace, path: /spec/groups/0/rules/0/expr, value: 'vector(1) == 0'}
           changed_when: true
-        - name: Confirm resolved webhook
-          ansible.builtin.command: "{{ k }} logs {{ test_name }}"
-          register: resolved
-          until: resolved.rc == 0 and 'received resolved' in resolved.stdout_lines
-          retries: 48
-          delay: 5
-          changed_when: false
+        - name: Wait for resolved webhook (up to 4 minutes)
+          ansible.builtin.import_tasks: wait-webhook.yml
+          vars:
+            phase: resolved
       always:
         - name: Remove only this test's objects
           ansible.builtin.command: "{{ k }} delete prometheusrule/{{ test_name }} alertmanagerconfig/{{ test_name }} service/{{ test_name }} pod/{{ test_name }} --ignore-not-found --timeout=90s"
