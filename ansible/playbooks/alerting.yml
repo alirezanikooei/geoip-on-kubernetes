@@ -1,0 +1,55 @@
+- name: Manage Alertmanager credentials outside Helm and Terraform
+  hosts: guests
+  gather_facts: false
+  become: true
+  vars_files:
+    - ../roles/rke2/defaults/main.yml
+  vars:
+    smtp_host: "{{ lookup('env', 'SMTP_SMARTHOST', default='smtp.gmail.com:587') }}"
+    smtp_user: "{{ lookup('env', 'SMTP_USER') }}"
+    smtp_from: "{{ lookup('env', 'SMTP_FROM') or smtp_user }}"
+    smtp_to: "{{ lookup('env', 'ALERT_EMAIL') }}"
+    smtp_password: "{{ lookup('env', 'SMTP_PASSWORD') }}"
+  tasks:
+    - name: Validate SMTP inputs before making changes
+      ansible.builtin.assert:
+        that:
+          - smtp_user | length > 0
+          - smtp_password | length > 0
+          - smtp_host is match('^[a-zA-Z0-9.-]+:[0-9]+$')
+          - smtp_from is match('^[^@\s]+@[^@\s]+$')
+          - smtp_to is match('^[^@\s]+@[^@\s]+$')
+        fail_msg: Set SMTP_USER, SMTP_PASSWORD, ALERT_EMAIL and optionally SMTP_FROM and SMTP_SMARTHOST.
+      run_once: true
+    - name: Apply private SMTP configuration without last-applied annotations
+      ansible.builtin.command:
+        cmd: "{{ rke2_kubectl }} -n monitoring apply --server-side --field-manager=sre-alerting -f -"
+        stdin: |
+          apiVersion: v1
+          kind: Secret
+          metadata:
+            name: sre-alertmanager-config
+          data:
+            alertmanager.yaml: {{ lookup('template', playbook_dir ~ '/../../kubernetes/alerting/alertmanager.yaml.j2') | b64encode }}
+      no_log: true
+      run_once: true
+      changed_when: true
+
+- import_playbook: monitoring.yml
+
+- name: Confirm every Alertmanager loaded the receiver
+  hosts: guests
+  gather_facts: false
+  become: true
+  vars_files:
+    - ../roles/rke2/defaults/main.yml
+  tasks:
+    - name: Check receiver names without displaying configuration
+      ansible.builtin.command: "{{ rke2_kubectl }} get --raw /api/v1/namespaces/monitoring/pods/alertmanager-monitoring-kube-prometheus-alertmanager-{{ item }}:9093/proxy/api/v2/receivers"
+      register: receivers
+      until: receivers.rc == 0 and 'sre-email' in (receivers.stdout | from_json | map(attribute='name') | list)
+      retries: 36
+      delay: 5
+      loop: [0, 1, 2]
+      run_once: true
+      changed_when: false

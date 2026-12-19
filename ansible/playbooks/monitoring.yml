@@ -14,6 +14,10 @@
         - name: Require local storage and Helm controller API
           ansible.builtin.command: "{{ rke2_kubectl }} get sc/local-lvm crd/helmcharts.helm.cattle.io"
           changed_when: false
+        - name: Preserve optional external routing on subsequent upgrades
+          ansible.builtin.command: "{{ rke2_kubectl }} -n monitoring get secret sre-alertmanager-config --ignore-not-found -o name"
+          register: routing
+          changed_when: false
         - name: Record previous Helm job so an old completion cannot pass the upgrade
           ansible.builtin.command: "{{ rke2_kubectl }} -n kube-system get job helm-install-monitoring --ignore-not-found -o jsonpath={.metadata.uid}"
           register: previous
@@ -35,6 +39,7 @@
                 repo: https://prometheus-community.github.io/helm-charts
                 chart: kube-prometheus-stack
                 version: "96.8.2"
+                set: {{ ({"alertmanager.alertmanagerSpec.configSecret": "sre-alertmanager-config"} if routing.stdout else {}) | to_json }}
                 valuesContent: |
                   {{ lookup('file', manifests ~ '/values.yaml') | indent(4) }}
           register: release

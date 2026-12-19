@@ -1,0 +1,49 @@
+- name: Test alert delivery and recovery without disrupting workloads
+  hosts: guests
+  gather_facts: false
+  become: true
+  vars_files:
+    - ../roles/rke2/defaults/main.yml
+  vars:
+    k: "{{ rke2_kubectl }} -n monitoring"
+  tasks:
+    - name: Choose an isolated test name
+      ansible.builtin.set_fact:
+        test_name: "sre-test-{{ lookup('password', '/dev/null', chars=['ascii_lowercase'], length=12) }}"
+      run_once: true
+    - name: Check both notifications and clean up this run
+      run_once: true
+      block:
+        - name: Create temporary receiver, service, route and synthetic rule
+          ansible.builtin.command:
+            cmd: "{{ k }} create -f -"
+            stdin: "{{ lookup('template', playbook_dir ~ '/../../kubernetes/alerting/test.yaml.j2') }}"
+          changed_when: true
+        - name: Wait for the webhook receiver
+          ansible.builtin.command: "{{ k }} wait --for=condition=Ready pod/{{ test_name }} --timeout=240s"
+          changed_when: false
+        - name: Confirm firing webhook
+          ansible.builtin.command: "{{ k }} logs {{ test_name }}"
+          register: firing
+          until: firing.rc == 0 and 'received firing' in firing.stdout_lines
+          retries: 48
+          delay: 5
+          changed_when: false
+        - name: Clear the condition without deleting the rule
+          ansible.builtin.command:
+            argv: "{{ k.split() + ['patch','prometheusrule',test_name,'--type=json','-p', patch | to_json] }}"
+          vars:
+            patch:
+              - {op: replace, path: /spec/groups/0/rules/0/expr, value: 'vector(1) == 0'}
+          changed_when: true
+        - name: Confirm resolved webhook
+          ansible.builtin.command: "{{ k }} logs {{ test_name }}"
+          register: resolved
+          until: resolved.rc == 0 and 'received resolved' in resolved.stdout_lines
+          retries: 48
+          delay: 5
+          changed_when: false
+      always:
+        - name: Remove only this test's objects
+          ansible.builtin.command: "{{ k }} delete prometheusrule/{{ test_name }} alertmanagerconfig/{{ test_name }} service/{{ test_name }} pod/{{ test_name }} --ignore-not-found --timeout=90s"
+          changed_when: true

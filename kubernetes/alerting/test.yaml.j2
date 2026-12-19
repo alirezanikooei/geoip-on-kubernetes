@@ -1,0 +1,89 @@
+apiVersion: v1
+kind: Pod
+metadata:
+  name: {{ test_name }}
+  labels: {app: {{ test_name }}}
+spec:
+  automountServiceAccountToken: false
+  activeDeadlineSeconds: 900
+  restartPolicy: Never
+  securityContext:
+    runAsNonRoot: true
+    runAsUser: 65534
+    seccompProfile: {type: RuntimeDefault}
+  containers:
+    - name: receiver
+      image: docker.io/library/python:3.13-alpine@sha256:8f4d8ec8d5b2dfa4e337d6d8daf296a1f71203635ba2a1986873e3f617ec8391
+      securityContext:
+        allowPrivilegeEscalation: false
+        readOnlyRootFilesystem: true
+        capabilities: {drop: ["ALL"]}
+      resources:
+        requests: {cpu: 10m, memory: 24Mi}
+        limits: {memory: 96Mi}
+      readinessProbe:
+        tcpSocket: {port: 8080}
+        periodSeconds: 2
+      command: [python, -Bu, -c]
+      args:
+        - |
+          import json
+          from http.server import BaseHTTPRequestHandler, HTTPServer
+          class Receiver(BaseHTTPRequestHandler):
+              def do_POST(self):
+                  n = int(self.headers.get('Content-Length', 0))
+                  if not 0 < n <= 65536:
+                      return self.send_error(400)
+                  data = json.loads(self.rfile.read(n))
+                  for alert in data['alerts']:
+                      labels = alert['labels']
+                      if labels.get('alertname') == 'SREPipelineTest' and labels.get('run_id') == '{{ test_name }}':
+                          print('received', alert['status'])
+                  self.send_response(200)
+                  self.end_headers()
+          HTTPServer(('', 8080), Receiver).serve_forever()
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: {{ test_name }}
+spec:
+  selector: {app: {{ test_name }}}
+  ports: [{port: 8080}]
+---
+apiVersion: monitoring.coreos.com/v1alpha1
+kind: AlertmanagerConfig
+metadata:
+  name: {{ test_name }}
+spec:
+  route:
+    receiver: test
+    groupWait: 1s
+    groupInterval: 5s
+    repeatInterval: 10m
+    matchers:
+      - {name: alertname, matchType: "=", value: SREPipelineTest}
+      - {name: run_id, matchType: "=", value: {{ test_name }}}
+  receivers:
+    - name: test
+      webhookConfigs:
+        - url: http://{{ test_name }}.monitoring.svc:8080/
+          sendResolved: true
+---
+apiVersion: monitoring.coreos.com/v1
+kind: PrometheusRule
+metadata:
+  name: {{ test_name }}
+  labels: {release: monitoring}
+spec:
+  groups:
+    - name: {{ test_name }}
+      interval: 10s
+      rules:
+        - alert: SREPipelineTest
+          expr: vector(1) == 1
+          for: 20s
+          labels:
+            severity: test
+            namespace: monitoring
+            run_id: {{ test_name }}

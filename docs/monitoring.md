@@ -112,5 +112,7 @@ RKE2 exposes etcd, scheduler, controller manager and kube-proxy metrics on
 loopback only in this lab. Their monitors and rule groups are disabled.
 API server, CoreDNS, kubelet, node exporter and kube-state-metrics are
 enabled. No admin UI is exposed through Ingress or NodePort.
-The chart's default null receiver discards notifications. Configure
+The initial null receiver discards notifications. Configure
 a receiver and test firing and resolution before relying on paging.
+
+See [alert routing and notification tests](alerting.md) for email activation and synthetic verification.
