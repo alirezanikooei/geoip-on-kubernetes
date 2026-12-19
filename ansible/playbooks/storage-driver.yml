@@ -1,8 +1,3 @@
-- import_playbook: preload-images.yml
-  vars:
-    cache_dir: storage
-    archive_name: openebs.tar
-
 - name: Reconcile the standalone LVM CSI chart using RKE2
   hosts: guests
   gather_facts: false
@@ -14,24 +9,28 @@
     - name: Install cluster-wide resources once
       run_once: true
       block:
-        - name: Read cached chart on the controller
-          ansible.builtin.slurp:
-            src: "{{ playbook_dir }}/../../.cache/storage/lvm-localpv-1.10.1.tgz"
-          delegate_to: localhost
-          become: false
-          register: chart
         - name: Apply pinned HelmChart
           ansible.builtin.command:
             cmd: "{{ rke2_kubectl }} apply -f -"
             stdin: "{{ lookup('template', playbook_dir ~ '/../../kubernetes/storage/chart.yml.j2') }}"
           register: release
           changed_when: "'unchanged' not in release.stdout"
-        - name: Wait for controller and node plugin objects
-          ansible.builtin.command: "{{ rke2_kubectl }} -n openebs get deployment/lvm-localpv-controller daemonset/lvm-localpv-node"
-          register: objects
+        - name: Wait for the Helm controller to reconcile both image sets
+          ansible.builtin.command: "{{ rke2_kubectl }} -n openebs get {{ item.resource }} -o json"
+          register: workload
+          until: >-
+            workload.rc == 0 and
+            item.image in ((workload.stdout | from_json).spec.template.spec.containers
+            | map(attribute='image') | list)
+          loop:
+            - resource: deployment/lvm-localpv-controller
+              image: "{{ values.lvmController.resizer.image.registry }}sig-storage/csi-resizer:{{ values.lvmController.resizer.image.tag }}"
+            - resource: daemonset/lvm-localpv-node
+              image: "{{ values.lvmNode.driverRegistrar.image.registry }}sig-storage/csi-node-driver-registrar:{{ values.lvmNode.driverRegistrar.image.tag }}"
+          vars:
+            values: "{{ (lookup('template', playbook_dir ~ '/../../kubernetes/storage/chart.yml.j2') | from_yaml).spec.valuesContent | from_yaml }}"
           retries: 48
           delay: 5
-          until: objects.rc == 0
           changed_when: false
         - name: Wait for successful rollouts
           ansible.builtin.command: "{{ rke2_kubectl }} -n openebs rollout status {{ item }} --timeout=300s"

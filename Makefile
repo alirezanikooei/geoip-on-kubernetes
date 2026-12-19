@@ -60,27 +60,24 @@ root-kubectl-check: check-config
 root-kubectl: check-config
 	$(K8S) playbooks/root-kubectl.yml
 
-.PHONY: cache-storage storage-check storage verify-storage
-cache-storage:
-	python3 scripts/cache-storage.py
-
-storage-check: check-config cache-storage
+.PHONY: storage-check storage storage-driver verify-storage
+storage-check: check-config
 	cd ansible && ansible-playbook playbooks/storage-disks.yml --check
 	$(TF) validate
 	$(TF) plan -input=false -detailed-exitcode
 
 storage: storage-check
 	$(K8S) playbooks/storage-guests.yml
+	$(MAKE) storage-driver
+
+storage-driver: check-config
 	$(K8S) playbooks/storage-driver.yml
 
 verify-storage: check-config
 	$(K8S) playbooks/verify-storage.yml
 
-.PHONY: cache-monitoring monitoring-check monitoring verify-monitoring
-cache-monitoring:
-	python3 scripts/cache-monitoring.py
-
-monitoring-check: check-config cache-monitoring
+.PHONY: monitoring-check monitoring verify-monitoring
+monitoring-check: check-config
 	$(K8S) playbooks/monitoring.yml --syntax-check
 	$(K8S) playbooks/verify-monitoring.yml --syntax-check
 

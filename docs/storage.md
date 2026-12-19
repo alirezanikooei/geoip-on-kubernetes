@@ -16,11 +16,11 @@ between changes. A domain update may restart the VM.
 
 Once Kubernetes is healthy, run from the repository root.
 
-1. `make storage-check` verifies the chart and image cache, checks the host
+1. `make storage-check` checks the host
    pool and LV tags, and requires a clean Terraform plan. Exit 2 means
    pending infrastructure changes. Review those before initializing VGs.
 2. `make storage` repeats the preflight, installs lvm2, enables dm_snapshot, creates the guest VGs
-   only on blank disks, preloads missing images and deploys the chart through
+   only on blank disks and deploys the chart through
    the RKE2 Helm controller. It checks the rollout and CSI registration on
    every node before applying local-lvm. Guest apt repositories must be reachable.
 3. `make verify-storage` checks the class and runs a separate 128 MiB write
@@ -33,17 +33,19 @@ Once Kubernetes is healthy, run from the repository root.
 Ansible-managed LVs survive terraform destroy. Recreating the control plane
 loses PV metadata unless restored. Back up data and cluster state separately.
 
-## Cache and versioning
+## Chart and image sources
 
-The amd64 chart and image digests are pinned in scripts/cache-storage.py.
-Keep .cache/storage on the workstation for rebuilds. Run `make cache-storage`
-to populate it independently. Docker Hub images use docker.arvancloud.ir.
-If that mirror times out, retry with
-`STORAGE_DOCKER_MIRROR=docker.iranserver.com make cache-storage`.
-Downloads must match the pinned digests. The CSI sidecars come from
-registry.k8s.io on the workstation. The test reuses the installed RKE2
-klipper-helm image. Recheck its tag on RKE2 upgrades. The chart reuses
-RKE2's existing snapshot controller and snapshot CRDs.
+RKE2 Helm downloads lvm-localpv 1.10.1 from openebs.github.io and reuses
+the existing snapshot controller and CRDs. Containerd pulls the driver
+through the configured Docker Hub mirror and CSI sidecars from the public
+k8s.dockerproxy.net mirror. The chart pins Linux amd64 image digests.
+The smoke test reuses the installed RKE2 klipper-helm image.
+
+Existing healthy releases can keep running. To migrate the earlier
+embedded chart during a maintenance window, run `make storage-driver`
+then `make verify-storage`. This updates the same release and rolls CSI
+pods, without running host or guest disk preparation. Allow time for pulls.
+Do not uninstall the existing chart.
 
 ## Workload behavior
 

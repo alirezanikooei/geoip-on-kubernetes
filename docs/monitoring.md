@@ -1,7 +1,7 @@
 # Kubernetes monitoring
 
 Ansible uses SSH and the server's RKE2 kubeconfig. The workstation needs
-Python 3.11+, curl, Ansible and the existing Terraform inventory. No local
+Python, Ansible and the existing Terraform inventory. No local
 admin kubeconfig or Helm CLI is needed to deploy.
 
 ## Installation
@@ -18,20 +18,22 @@ unset ANSIBLE_SSH_COMMON_ARGS
 ```
 
 Unset the jump before tasks targeting the hypervisor itself.
-The check builds a verified amd64 OCI cache and runs syntax checks.
-Deployment transfers the archive to nodes missing images. The first run
-can take several minutes. Keep .cache/monitoring for repeat deployments.
-Grafana comes through docker.arvancloud.ir. STORAGE_DOCKER_MIRROR can
-override that hostname. The workstation must also reach Quay, GHCR,
-registry.k8s.io and GitHub for a cold cache.
+The check validates configuration and playbook syntax. Ansible submits a
+HelmChart with a repository URL, release version and values. The RKE2
+Helm job downloads the upstream chart from GitHub Releases and installs
+the chart's CRDs on first install. Cluster DNS and outbound HTTPS must
+reach prometheus-community.github.io, GitHub and release asset hosts.
+Review upstream CRD migration instructions before upgrading. Never
+delete monitoring CRDs to troubleshoot a release.
 
-The pinned chart contains large CRDs. We apply them separately with
-server-side apply and submit the reduced chart and values as a HelmChart
-in kube-system targeting monitoring. The Helm controller owns the release.
-Treat CRDs as cluster-wide resources. Review upstream upgrade notes before
-changing the chart, refresh the image lock including the Operator's config
-reloader, and check the rendered chart against the Kubernetes version.
-Never delete monitoring CRDs to troubleshoot a release.
+The kubelet asks containerd to pull images on demand. The existing RKE2
+Docker Hub mirror serves Grafana. The webhook job uses GHCR. This lab
+uses third-party quay.dockerproxy.net and k8s.dockerproxy.net for blocked
+registries, only in chart values. No registry credentials are sent to
+these public mirrors. All runtime images are pinned to Linux amd64
+manifest digests. Check the rendered images including the config reloader
+when changing chart versions. For production use approved registry hosts
+in values.yaml and retain verified digests.
 
 Verification waits for workloads, bound claims, Grafana DB health,
 Prometheus samples from all nodes, the storage alert, active Alertmanager
