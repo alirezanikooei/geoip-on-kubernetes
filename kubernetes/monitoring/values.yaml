@@ -3,7 +3,24 @@ kubeControllerManager: {enabled: false}
 kubeScheduler: {enabled: false}
 kubeEtcd: {enabled: false}
 kubeProxy: {enabled: false}
+customRules:
+  KubeNodeNotReady: {for: 5m, severity: critical}
+  KubePodCrashLooping: {for: 5m, severity: warning}
+  KubeStatefulSetReplicasMismatch: {for: 5m, severity: warning}
+  KubeDeploymentReplicasMismatch: {for: 5m, severity: warning}
 defaultRules:
+  additionalRuleAnnotations:
+    KubeNodeNotReady:
+      description: '{{ $labels.node }} has been unready for five minutes.'
+    KubeDeploymentReplicasMismatch:
+      description: 'Deployment {{ $labels.namespace }}/{{ $labels.deployment }} has fewer available replicas than requested for five minutes.'
+    KubeStatefulSetReplicasMismatch:
+      description: 'StatefulSet {{ $labels.namespace }}/{{ $labels.statefulset }} has a replica mismatch for five minutes.'
+  disabled:
+    NodeCPUHighUsage: true
+    NodeMemoryHighUtilization: true
+    KubePersistentVolumeFillingUp: true
+    KubeNodeUnreachable: true  # Ready=False and Ready=Unknown both clear Ready=true.
   rules:
     etcd: false
     kubeControllerManager: false
@@ -81,6 +98,109 @@ alertmanager:
           resources:
             requests: {storage: 1Gi}
 additionalPrometheusRulesMap:
+  sre-health:
+    groups:
+      - name: sre.resources
+        rules:
+          - record: sre:node_cpu_busy:percent
+            expr: 100 * sum by (instance) (avg by (instance, mode) (rate(node_cpu_seconds_total{job="node-exporter",mode!~"idle|iowait|guest|guest_nice"}[2m])))
+          - record: sre:node_memory_used:percent
+            expr: 100 * (1 - node_memory_MemAvailable_bytes{job="node-exporter"} / node_memory_MemTotal_bytes{job="node-exporter"})
+          - record: sre:pvc_used:percent
+            expr: |
+              100 * (1 - kubelet_volume_stats_available_bytes{job="kubelet",metrics_path="/metrics"}
+                / (kubelet_volume_stats_capacity_bytes{job="kubelet",metrics_path="/metrics"} > 0))
+              unless on(namespace,persistentvolumeclaim) kube_persistentvolumeclaim_access_mode{access_mode="ReadOnlyMany"} == 1
+              unless on(namespace,persistentvolumeclaim) kube_persistentvolumeclaim_labels{label_excluded_from_alerts="true"} == 1
+          - alert: NodeCPUHighUsage
+            expr: sre:node_cpu_busy:percent > 95
+            for: 30m
+            labels: {severity: critical}
+            annotations:
+              summary: "CPU on {{ $labels.instance }} above 95%"
+          - alert: NodeCPUHighUsage
+            expr: sre:node_cpu_busy:percent > 90 unless ignoring(alertname,alertstate,severity) ALERTS{alertname="NodeCPUHighUsage",severity="critical",alertstate="firing"}
+            for: 15m
+            labels: {severity: warning}
+            annotations:
+              summary: "CPU on {{ $labels.instance }} above 90%"
+          - alert: NodeMemoryHighUtilization
+            expr: sre:node_memory_used:percent > 95
+            for: 15m
+            labels: {severity: critical}
+            annotations:
+              summary: "Memory on {{ $labels.instance }} above 95%"
+          - alert: NodeMemoryHighUtilization
+            expr: sre:node_memory_used:percent > 90 unless ignoring(alertname,alertstate,severity) ALERTS{alertname="NodeMemoryHighUtilization",severity="critical",alertstate="firing"}
+            for: 10m
+            labels: {severity: warning}
+            annotations:
+              summary: "Memory on {{ $labels.instance }} above 90%"
+          - alert: KubePersistentVolumeFillingUp
+            expr: sre:pvc_used:percent > 95
+            for: 5m
+            labels: {severity: critical}
+            annotations:
+              summary: "PVC {{ $labels.namespace }}/{{ $labels.persistentvolumeclaim }} above 95%"
+          - alert: KubePersistentVolumeFillingUp
+            expr: sre:pvc_used:percent > 85 unless ignoring(alertname,alertstate,severity) ALERTS{alertname="KubePersistentVolumeFillingUp",severity="critical",alertstate="firing"}
+            for: 10m
+            labels: {severity: warning}
+            annotations:
+              summary: "PVC {{ $labels.namespace }}/{{ $labels.persistentvolumeclaim }} above 85%"
+      - name: sre.redundancy
+        rules:
+          # Ordinary ready/desired mismatches are already covered by chart rules.
+          - alert: PrometheusHARedundancyLost
+            expr: |
+              ((max(kube_statefulset_replicas{job="kube-state-metrics",namespace="monitoring",statefulset="prometheus-monitoring-kube-prometheus-prometheus"}) or vector(0)) < 2)
+              and on() (max(up{job="kube-state-metrics"}) == 1)
+            for: 5m
+            labels: {severity: warning, namespace: monitoring}
+            annotations:
+              summary: "Prometheus missing or configured below 2 replicas"
+          - alert: AlertmanagerHARedundancyLost
+            expr: |
+              ((max(kube_statefulset_replicas{job="kube-state-metrics",namespace="monitoring",statefulset="alertmanager-monitoring-kube-prometheus-alertmanager"}) or vector(0)) < 3)
+              and on() (max(up{job="kube-state-metrics"}) == 1)
+            for: 5m
+            labels: {severity: warning, namespace: monitoring}
+            annotations:
+              summary: "Alertmanager missing or configured below 3 replicas"
+          - alert: ThanosQueryHARedundancyLost
+            expr: |
+              ((max(kube_deployment_spec_replicas{job="kube-state-metrics",namespace="monitoring",deployment="thanos-query"}) or vector(0)) < 2)
+              and on() (max(up{job="kube-state-metrics"}) == 1)
+            for: 5m
+            labels: {severity: warning, namespace: monitoring}
+            annotations:
+              summary: "ThanosQuery missing or configured below 2 replicas"
+      - name: sre.vip
+        rules:
+          - alert: KeepalivedServiceDown
+            expr: sre_keepalived_active == 0
+            for: 2m
+            labels: {severity: warning}
+            annotations:
+              summary: "Check keepalived.service on {{ $labels.instance }}"
+          - alert: KeepalivedVIPOwnership
+            expr: sum(sre_vip_owner) != 1
+            for: 1m
+            labels: {severity: critical}
+            annotations:
+              summary: "Expected exactly one observed API VIP owner"
+          - alert: KubernetesVIPUnavailable
+            expr: max(sre_vip_ready) == 0
+            for: 1m
+            labels: {severity: critical}
+            annotations:
+              summary: "No reporting node can reach the ready API through the VIP"
+          - alert: KeepalivedProbeStale
+            expr: (up{job="node-exporter"} == 1) unless on(instance) (time() - sre_vip_probe_timestamp_seconds < 120)
+            for: 2m
+            labels: {severity: warning}
+            annotations:
+              summary: "Check sre-vip-metrics.timer on {{ $labels.instance }}"
   storage-health:
     groups:
       - name: storage.health
@@ -111,6 +231,14 @@ kube-state-metrics:
     registry: k8s.dockerproxy.net
     sha: bf09d9eb888c7d1245005957b2749e8ae6418fc47c65c1ad0683ffc44752628f
 prometheus-node-exporter:
+  extraArgs:
+    - --collector.textfile.directory=/run/sre-metrics
+  extraHostVolumeMounts:
+    - name: sre-metrics
+      hostPath: /var/lib/sre-metrics
+      mountPath: /run/sre-metrics
+      readOnly: true
+      type: Directory
   image:
     registry: quay.dockerproxy.net
     digest: sha256:6a6f3d5827f79bf08ac881f2914cec36a1e3b77b9eeb4891bfb847bdfda86123

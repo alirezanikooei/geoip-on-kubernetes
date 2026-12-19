@@ -12,3 +12,4 @@ crash*.log
 .cache/storage/
 .cache/monitoring/
 __pycache__/
+.cache/bin/

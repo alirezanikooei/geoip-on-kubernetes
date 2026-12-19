@@ -1,0 +1,4 @@
+repo: https://prometheus-community.github.io/helm-charts
+chart: kube-prometheus-stack
+version: "96.8.2"
+sha256: 7deea6f87f8ee46ffb09151223c1d85072df0b000cfb7c1a39a6539be69f4a91

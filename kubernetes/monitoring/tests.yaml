@@ -1,0 +1,168 @@
+rule_files: [rules.yaml]
+evaluation_interval: 30s
+tests:
+  - name: CPU and RAM wait before warning and suppress warnings after escalation
+    interval: 30s
+    input_series:
+      - series: 'node_cpu_seconds_total{job="node-exporter",instance="a",mode="user",cpu="0"}'
+        values: '0+29x70'
+      - series: 'node_memory_MemAvailable_bytes{job="node-exporter",instance="a"}'
+        values: '4x70'
+      - series: 'node_memory_MemTotal_bytes{job="node-exporter",instance="a"}'
+        values: '100x70'
+    alert_rule_test:
+      - {eval_time: 14m, alertname: NodeCPUHighUsage, exp_alerts: []}
+      - eval_time: 18m
+        alertname: NodeCPUHighUsage
+        exp_alerts:
+          - exp_labels: {instance: a, severity: warning}
+            exp_annotations: {summary: CPU on a above 90%}
+      - eval_time: 32m
+        alertname: NodeCPUHighUsage
+        exp_alerts:
+          - exp_labels: {instance: a, severity: critical}
+            exp_annotations: {summary: CPU on a above 95%}
+      - eval_time: 10m
+        alertname: NodeMemoryHighUtilization
+        exp_alerts:
+          - exp_labels: {instance: a, job: node-exporter, severity: warning}
+            exp_annotations: {summary: Memory on a above 90%}
+      - eval_time: 16m
+        alertname: NodeMemoryHighUtilization
+        exp_alerts:
+          - exp_labels: {instance: a, job: node-exporter, severity: critical}
+            exp_annotations: {summary: Memory on a above 95%}
+  - name: PVC thresholds, recovery and read-only exclusion
+    interval: 30s
+    input_series:
+      - series: 'kubelet_volume_stats_available_bytes{job="kubelet",metrics_path="/metrics",namespace="db",persistentvolumeclaim="data"}'
+        values: '12x21 3x13 50x3'
+      - series: 'kubelet_volume_stats_capacity_bytes{job="kubelet",metrics_path="/metrics",namespace="db",persistentvolumeclaim="data"}'
+        values: '100x38'
+      - series: 'kubelet_volume_stats_available_bytes{job="kubelet",metrics_path="/metrics",namespace="db",persistentvolumeclaim="ro"}'
+        values: '1x38'
+      - series: 'kubelet_volume_stats_capacity_bytes{job="kubelet",metrics_path="/metrics",namespace="db",persistentvolumeclaim="ro"}'
+        values: '100x38'
+      - series: 'kube_persistentvolumeclaim_access_mode{namespace="db",persistentvolumeclaim="ro",access_mode="ReadOnlyMany"}'
+        values: '1x38'
+    alert_rule_test:
+      - eval_time: 10m
+        alertname: KubePersistentVolumeFillingUp
+        exp_alerts:
+          - exp_labels: {job: kubelet, metrics_path: /metrics, namespace: db, persistentvolumeclaim: data, severity: warning}
+            exp_annotations: {summary: PVC db/data above 85%}
+      - eval_time: 17m
+        alertname: KubePersistentVolumeFillingUp
+        exp_alerts:
+          - exp_labels: {job: kubelet, metrics_path: /metrics, namespace: db, persistentvolumeclaim: data, severity: critical}
+            exp_annotations: {summary: PVC db/data above 95%}
+      - {eval_time: 18m, alertname: KubePersistentVolumeFillingUp, exp_alerts: []}
+  - name: Node unready for five minutes then recovered
+    interval: 30s
+    input_series:
+      - series: 'kube_node_status_condition{job="kube-state-metrics",node="a",condition="Ready",status="true"}'
+        values: '0x11 1x3'
+      - series: 'kube_node_spec_unschedulable{job="kube-state-metrics",node="a"}'
+        values: '0x15'
+    alert_rule_test:
+      - {eval_time: 4m, alertname: KubeNodeNotReady, exp_alerts: []}
+      - eval_time: 5m
+        alertname: KubeNodeNotReady
+        exp_alerts:
+          - exp_labels: {node: a, condition: Ready, status: 'true', job: kube-state-metrics, severity: critical}
+            exp_annotations:
+              summary: Node is not ready.
+              description: a has been unready for five minutes.
+              runbook_url: https://runbooks.prometheus-operator.dev/runbooks/kubernetes/kubenodenotready
+      - {eval_time: 6m, alertname: KubeNodeNotReady, exp_alerts: []}
+  - name: Missing workloads and reduced desired HA counts
+    interval: 30s
+    input_series:
+      - series: 'up{job="kube-state-metrics"}'
+        values: '1x14'
+      - series: 'kube_statefulset_replicas{job="kube-state-metrics",namespace="monitoring",statefulset="prometheus-monitoring-kube-prometheus-prometheus"}'
+        values: '1x11 2x2'
+      - series: 'kube_deployment_spec_replicas{job="kube-state-metrics",namespace="monitoring",deployment="thanos-query"}'
+        values: '1x11 2x2'
+    alert_rule_test:
+      - eval_time: 5m
+        alertname: PrometheusHARedundancyLost
+        exp_alerts:
+          - exp_labels: {namespace: monitoring, severity: warning}
+            exp_annotations: {summary: Prometheus missing or configured below 2 replicas}
+      - eval_time: 5m
+        alertname: ThanosQueryHARedundancyLost
+        exp_alerts:
+          - exp_labels: {namespace: monitoring, severity: warning}
+            exp_annotations: {summary: ThanosQuery missing or configured below 2 replicas}
+      - eval_time: 5m
+        alertname: AlertmanagerHARedundancyLost
+        exp_alerts:
+          - exp_labels: {namespace: monitoring, severity: warning}
+            exp_annotations: {summary: Alertmanager missing or configured below 3 replicas}
+      - {eval_time: 6m, alertname: PrometheusHARedundancyLost, exp_alerts: []}
+  - name: VIP loss, recovery, duplicate owners and failed probe
+    interval: 30s
+    input_series:
+      - series: 'sre_vip_owner{instance="a"}'
+        values: '0x3 1x12'
+      - series: 'sre_vip_owner{instance="b"}'
+        values: '0x6 1x8'
+      - series: 'sre_vip_ready{instance="a"}'
+        values: '0x3 1x12'
+      - series: 'sre_keepalived_active{instance="a"}'
+        values: '0x4 1x10'
+      - series: 'up{job="node-exporter",instance="b"}'
+        values: '1x15'
+      - series: 'sre_vip_probe_timestamp_seconds{instance="b"}'
+        values: '0x15'
+    alert_rule_test:
+      - eval_time: 1m
+        alertname: KeepalivedVIPOwnership
+        exp_alerts: &owners
+          - exp_labels: {severity: critical}
+            exp_annotations: {summary: Expected exactly one observed API VIP owner}
+      - {eval_time: 2m, alertname: KeepalivedVIPOwnership, exp_alerts: []}
+      - {eval_time: 5m, alertname: KeepalivedVIPOwnership, exp_alerts: *owners}
+      - eval_time: 1m
+        alertname: KubernetesVIPUnavailable
+        exp_alerts:
+          - exp_labels: {severity: critical}
+            exp_annotations: {summary: No reporting node can reach the ready API through the VIP}
+      - eval_time: 2m
+        alertname: KeepalivedServiceDown
+        exp_alerts:
+          - exp_labels: {instance: a, severity: warning}
+            exp_annotations: {summary: Check keepalived.service on a}
+      - eval_time: 4m
+        alertname: KeepalivedProbeStale
+        exp_alerts:
+          - exp_labels: {job: node-exporter, instance: b, severity: warning}
+            exp_annotations: {summary: Check sre-vip-metrics.timer on b}
+  - name: Actual replica loss uses the existing mismatch rules once
+    interval: 30s
+    input_series:
+      - series: 'up{job="kube-state-metrics"}'
+        values: '1x15'
+      - series: 'kube_statefulset_replicas{job="kube-state-metrics",namespace="monitoring",statefulset="prometheus-monitoring-kube-prometheus-prometheus"}'
+        values: '2x15'
+      - series: 'kube_statefulset_status_replicas_ready{job="kube-state-metrics",namespace="monitoring",statefulset="prometheus-monitoring-kube-prometheus-prometheus"}'
+        values: '1x15'
+      - series: 'kube_statefulset_status_replicas_updated{job="kube-state-metrics",namespace="monitoring",statefulset="prometheus-monitoring-kube-prometheus-prometheus"}'
+        values: '2x15'
+      - series: 'kube_deployment_spec_replicas{job="kube-state-metrics",namespace="monitoring",deployment="thanos-query"}'
+        values: '2x15'
+      - series: 'kube_deployment_status_replicas_available{job="kube-state-metrics",namespace="monitoring",deployment="thanos-query"}'
+        values: '1x15'
+      - series: 'kube_deployment_status_replicas_updated{job="kube-state-metrics",namespace="monitoring",deployment="thanos-query"}'
+        values: '2x15'
+    alert_rule_test:
+      - {eval_time: 6m, alertname: PrometheusHARedundancyLost, exp_alerts: []}
+      - {eval_time: 6m, alertname: ThanosQueryHARedundancyLost, exp_alerts: []}
+    promql_expr_test:
+      - expr: count(ALERTS{alertname="KubeStatefulSetReplicasMismatch",alertstate="firing"})
+        eval_time: 6m
+        exp_samples: [{labels: '{}', value: 1}]
+      - expr: count(ALERTS{alertname="KubeDeploymentReplicasMismatch",alertstate="firing"})
+        eval_time: 6m
+        exp_samples: [{labels: '{}', value: 1}]

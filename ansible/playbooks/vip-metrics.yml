@@ -1,0 +1,78 @@
+- name: Publish local Keepalived and API VIP health for node exporter
+  hosts: guests
+  gather_facts: false
+  become: true
+  any_errors_fatal: true
+  vars_files:
+    - ../roles/rke2/defaults/main.yml
+    - "../../terraform/environments/{{ lookup('env', 'SRE_ENV', default='lab') }}/cluster.yml"
+  tasks:
+    - name: Create read-only collector source for node exporter
+      ansible.builtin.file:
+        path: /var/lib/sre-metrics
+        state: directory
+        owner: root
+        group: root
+        mode: '0755'
+    - name: Install atomic VIP probe
+      ansible.builtin.copy:
+        dest: /usr/local/sbin/sre-vip-metrics
+        mode: '0755'
+        content: |
+          #!/bin/sh
+          set -eu
+          vip={{ api_vip | quote }}
+          active=0 owner=0 ready=0
+          systemctl is-active --quiet keepalived.service && active=1
+          address=$(ip -o -4 addr show to "$vip/32")
+          [ -n "$address" ] && owner=1
+          {{ rke2_kubectl }} --server="https://$vip:6443" --request-timeout=5s get --raw=/readyz >/dev/null 2>&1 && ready=1
+          tmp=$(mktemp /var/lib/sre-metrics/.vip.XXXXXX)
+          trap 'rm -f "$tmp"' EXIT
+          {
+            echo '# HELP sre_keepalived_active Keepalived service is active.'
+            echo '# TYPE sre_keepalived_active gauge'
+            echo "sre_keepalived_active $active"
+            echo '# HELP sre_vip_owner This node owns the API VIP.'
+            echo '# TYPE sre_vip_owner gauge'
+            echo "sre_vip_owner $owner"
+            echo '# HELP sre_vip_ready API readiness through the VIP succeeded.'
+            echo '# TYPE sre_vip_ready gauge'
+            echo "sre_vip_ready $ready"
+            echo '# HELP sre_vip_probe_timestamp_seconds Unix timestamp of the last completed probe.'
+            echo '# TYPE sre_vip_probe_timestamp_seconds gauge'
+            echo "sre_vip_probe_timestamp_seconds $(date +%s)"
+          } > "$tmp"
+          chmod 0644 "$tmp"
+          mv "$tmp" /var/lib/sre-metrics/vip.prom
+    - name: Install probe service and timer
+      ansible.builtin.copy:
+        dest: "/etc/systemd/system/sre-vip-metrics.{{ item.key }}"
+        mode: '0644'
+        content: "{{ item.value }}"
+      loop:
+        - key: service
+          value: |
+            [Service]
+            Type=oneshot
+            ExecStart=/usr/local/sbin/sre-vip-metrics
+            TimeoutStartSec=15
+            NoNewPrivileges=yes
+        - key: timer
+          value: |
+            [Timer]
+            OnBootSec=15s
+            OnUnitActiveSec=30s
+            AccuracySec=1s
+            [Install]
+            WantedBy=timers.target
+      register: units
+    - name: Enable the 30-second probe
+      ansible.builtin.systemd_service:
+        name: sre-vip-metrics.timer
+        daemon_reload: true
+        enabled: true
+        state: "{{ 'restarted' if units.changed else 'started' }}"
+    - name: Populate metrics before node exporter rolls out
+      ansible.builtin.command: systemctl start sre-vip-metrics.service
+      changed_when: false

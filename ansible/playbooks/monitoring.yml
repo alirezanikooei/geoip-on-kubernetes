@@ -1,3 +1,5 @@
+- import_playbook: vip-metrics.yml
+
 - name: Deploy monitoring through the RKE2 Helm controller
   hosts: guests
   become: true
@@ -7,6 +9,7 @@
     - ../roles/rke2/defaults/main.yml
   vars:
     manifests: "{{ playbook_dir }}/../../kubernetes/monitoring"
+    stack: "{{ lookup('file', manifests ~ '/chart.yaml') | from_yaml }}"
   tasks:
     - name: Manage cluster resources from one server
       run_once: true
@@ -36,9 +39,9 @@
                 createNamespace: true
                 failurePolicy: abort
                 timeout: 15m
-                repo: https://prometheus-community.github.io/helm-charts
-                chart: kube-prometheus-stack
-                version: "96.8.2"
+                repo: "{{ stack.repo }}"
+                chart: "{{ stack.chart }}"
+                version: "{{ stack.version }}"
                 set: {{ ({"alertmanager.alertmanagerSpec.configSecret": "sre-alertmanager-config"} if routing.stdout else {}) | to_json }}
                 valuesContent: |
                   {{ lookup('file', manifests ~ '/values.yaml') | indent(4) }}

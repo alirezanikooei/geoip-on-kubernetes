@@ -101,3 +101,7 @@ test-alerting: alerting-check
 
 test-alerting-email: alerting-check
 	$(K8S) playbooks/test-alerting-email.yml
+
+.PHONY: test-rules
+test-rules:
+	PATH="$(CURDIR)/.cache/bin:$$PATH" python3 scripts/test-rules.py

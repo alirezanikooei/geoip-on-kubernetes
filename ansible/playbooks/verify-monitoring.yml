@@ -29,7 +29,7 @@
               - python3
               - -c
               - |
-                import json, subprocess
+                import json, subprocess, urllib.parse
                 def get(*args):
                     return json.loads(subprocess.check_output([{{ rke2_kubectl.split() | map('to_json') | join(', ') }}, 'get', *args]))
                 def api(service, path):
@@ -56,7 +56,20 @@
                     for metric in ['node_uname_info','kube_node_info','kubelet_node_name']:
                         result = prom('query?query='+metric)['result']
                         assert len(result) >= nodes, (name, metric, 'missing node samples')
-                    assert any(r['name']=='OpenEBSNodePluginUnavailable' for g in prom('rules')['groups'] for r in g['rules']), 'Storage rule missing'
+                    rules = [r for g in prom('rules')['groups'] for r in g['rules']]
+                    for alert in ['OpenEBSNodePluginUnavailable','KeepalivedVIPOwnership','KubernetesVIPUnavailable',
+                                  'KeepalivedServiceDown','KeepalivedProbeStale','PrometheusHARedundancyLost',
+                                  'AlertmanagerHARedundancyLost','ThanosQueryHARedundancyLost','KubeNodeNotReady']:
+                        matches = [r for r in rules if r['name']==alert]
+                        assert len(matches)==1 and matches[0]['health']=='ok', (name,alert)
+                    for alert in ['NodeCPUHighUsage','NodeMemoryHighUtilization','KubePersistentVolumeFillingUp']:
+                        levels = sorted(r['labels']['severity'] for r in rules if r['name']==alert and r['health']=='ok')
+                        assert levels==['critical','warning'], (name,alert,levels)
+                    for metric,total in [('sre_keepalived_active',nodes),('sre_vip_ready',nodes),('sre_vip_owner',1)]:
+                        result = prom('query?query='+metric)['result']
+                        assert len(result)==nodes and sum(float(x['value'][1]) for x in result)==total, (name,metric)
+                    fresh = prom('query?query='+urllib.parse.quote('time() - sre_vip_probe_timestamp_seconds < 120'))['result']
+                    assert len(fresh)==nodes, (name,'stale VIP probe')
                     down = [t['scrapeUrl'] for t in prom('targets')['activeTargets'] if t['health']=='down']
                     assert not down, (name, 'Unhealthy targets', down)
                 for name in replicas('thanos-query', 2):

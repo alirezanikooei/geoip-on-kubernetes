@@ -69,3 +69,48 @@ interrupted. The playbook attempts deletion on success and failure.
 If interrupted, inspect `kubectl -n monitoring get prometheusrule | grep sreemailtest-`
 and delete only the matching leftover rule. If notification requests fail,
 check Alertmanager logs privately and verify SMTP credentials and connectivity.
+
+## Monitoring thresholds and HA
+
+Run `make test-rules` locally before `make monitoring`, then run
+`make verify-monitoring`. The latter checks both Prometheus instances.
+Use Helm 3, promtool 3.17.0 and Python with PyYAML. The test target also
+accepts local tools in .cache/bin. It verifies the upstream chart archive
+against kubernetes/monitoring/chart.yaml, using the existing local archive
+if present. No cluster, SMTP credentials or live alerts are needed.
+The syntax check covers every rendered rule. Strict duplicate lint skips
+only the upstream API recording metric split across 2xx through 5xx.
+
+| Signal | Warning | Critical |
+|---|---|---|
+| CPU busy excluding idle and I/O wait, 2m rate | >90% for 15m | >95% for 30m |
+| Memory utilization | >90% for 10m | >95% for 15m |
+| Mounted PVC space used | >85% for 10m | >95% for 5m |
+| Schedulable node loses Ready | — | 5m |
+| CrashLoopBackOff observed in rolling 5m | 5m | — |
+| Deployment or StatefulSet mismatch | 5m after rollout guard | — |
+| Missing or undersized HA workload | 5m | — |
+| Keepalived service inactive | 2m | — |
+| Stale or missing VIP probe on a scraped node | 2m after freshness check fails | — |
+| Observed VIP owner count differs from one | — | 1m |
+| All reporting nodes fail API readiness through VIP | — | 1m |
+
+The chart's existing replica mismatch alerts handle failed replicas for
+all Deployments and StatefulSets. They wait for updated replica counts
+to stabilize over a 10m window. The separate HA rules check desired counts
+against the minimums of two Prometheus, three Alertmanager and two Thanos
+Query replicas, including deleted workloads while kube-state-metrics is up.
+An undersized workload with additional failed pods can exhibit both faults.
+Threshold escalation suppresses the warning while its critical rule fires.
+The PVC threshold pair replaces the chart's predictive and near-full pair.
+Node readiness replaces a separate unreachable-taint warning. Cordoned nodes
+are excluded. Other distinct alert signals can still share a root cause.
+
+On every RKE2 server, sre-vip-metrics.timer runs a local probe every 30s.
+It writes only numeric samples atomically to /var/lib/sre-metrics/vip.prom.
+Node exporter mounts this directory read-only. Check systemctl status
+sre-vip-metrics.timer and journalctl -u sre-vip-metrics.service if stale.
+For a VIP incident, compare ip -o -4 addr show on all servers, inspect
+journalctl -u keepalived, and confirm API /readyz through the VIP and
+locally. Do not assign the address manually. A missing scrape can hide
+an owner. These checks cannot notify during a complete monitoring outage.
