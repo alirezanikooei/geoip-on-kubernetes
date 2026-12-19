@@ -32,13 +32,24 @@ grafana:
     dashboards:
       searchNamespace: monitoring
     datasources:
+      url: http://thanos-query.monitoring.svc:9090
       searchNamespace: monitoring
 prometheus:
+  podDisruptionBudget: {enabled: true, minAvailable: 1}
+  thanosService: {enabled: true, clusterIP: "None"}
+  thanosServiceMonitor: {enabled: true}
   prometheusSpec:
     image:
       registry: quay.dockerproxy.net
       sha: cc27bd40a811a539a63172b72dfe244b1c20a61ef64636d15c237b0e680e03b9
-    replicas: 1
+    replicas: 2
+    replicaExternalLabelName: prometheus_replica
+    podAntiAffinity: hard
+    thanos:
+      version: v0.42.5
+      image: &thanosImage quay.dockerproxy.net/thanos/thanos:v0.42.5@sha256:a13aade5af3866e40d0f01c17750ad4decbb500fdb6a37a54b8348d4dfa09f49
+      resources:
+        requests: {cpu: 50m, memory: 128Mi}
     retention: 7d
     retentionSize: 8GB
     scrapeInterval: 30s
@@ -53,11 +64,13 @@ prometheus:
           resources:
             requests: {storage: 10Gi}
 alertmanager:
+  podDisruptionBudget: {enabled: true, minAvailable: 2}
   alertmanagerSpec:
     image:
       registry: quay.dockerproxy.net
       sha: 119b3e19cce07506f67348681215e44d0e5ffe3e3061e80b9c429ba7ebd56eed
-    replicas: 1
+    replicas: 3
+    podAntiAffinity: hard
     resources:
       requests: {cpu: 25m, memory: 64Mi}
     storage:
@@ -101,3 +114,84 @@ prometheus-node-exporter:
   image:
     registry: quay.dockerproxy.net
     digest: sha256:6a6f3d5827f79bf08ac881f2914cec36a1e3b77b9eeb4891bfb847bdfda86123
+
+# Keep Query in the same Helm release. Each instance discovers both sidecars.
+extraManifests:
+  - apiVersion: apps/v1
+    kind: Deployment
+    metadata:
+      name: thanos-query
+      namespace: monitoring
+    spec:
+      replicas: 2
+      strategy:
+        rollingUpdate: {maxUnavailable: 1, maxSurge: 1}
+      selector:
+        matchLabels: &queryLabels {app.kubernetes.io/name: thanos-query}
+      template:
+        metadata:
+          labels: *queryLabels
+        spec:
+          automountServiceAccountToken: false
+          securityContext:
+            runAsNonRoot: true
+            runAsUser: 65534
+            seccompProfile: {type: RuntimeDefault}
+          affinity:
+            podAntiAffinity:
+              requiredDuringSchedulingIgnoredDuringExecution:
+                - topologyKey: kubernetes.io/hostname
+                  labelSelector:
+                    matchLabels: *queryLabels
+          containers:
+            - name: query
+              image: *thanosImage
+              args:
+                - query
+                - --http-address=0.0.0.0:9090
+                - --grpc-address=127.0.0.1:10901
+                - --query.replica-label=prometheus_replica
+                - >-
+                  --endpoint.sd-config={"endpoints":[{"address":"dnssrv+_grpc._tcp.monitoring-kube-prometheus-thanos-discovery.monitoring.svc.cluster.local"}]}
+              ports:
+                - {name: http, containerPort: 9090}
+              readinessProbe:
+                httpGet: {path: /-/ready, port: http}
+              livenessProbe:
+                httpGet: {path: /-/healthy, port: http}
+              securityContext:
+                allowPrivilegeEscalation: false
+                readOnlyRootFilesystem: true
+                capabilities: {drop: ["ALL"]}
+              resources:
+                requests: {cpu: 100m, memory: 192Mi}
+  - apiVersion: v1
+    kind: Service
+    metadata:
+      name: thanos-query
+      namespace: monitoring
+      labels: *queryLabels
+    spec:
+      selector: *queryLabels
+      ports:
+        - {name: http, port: 9090, targetPort: http}
+  - apiVersion: policy/v1
+    kind: PodDisruptionBudget
+    metadata:
+      name: thanos-query
+      namespace: monitoring
+    spec:
+      minAvailable: 1
+      selector:
+        matchLabels: *queryLabels
+  - apiVersion: monitoring.coreos.com/v1
+    kind: ServiceMonitor
+    metadata:
+      name: thanos-query
+      namespace: monitoring
+      labels: {release: monitoring}
+    spec:
+      selector:
+        matchLabels: *queryLabels
+      endpoints:
+        - port: http

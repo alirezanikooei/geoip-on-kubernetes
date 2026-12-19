@@ -14,6 +14,10 @@
         - name: Require local storage and Helm controller API
           ansible.builtin.command: "{{ rke2_kubectl }} get sc/local-lvm crd/helmcharts.helm.cattle.io"
           changed_when: false
+        - name: Record previous Helm job so an old completion cannot pass the upgrade
+          ansible.builtin.command: "{{ rke2_kubectl }} -n kube-system get job helm-install-monitoring --ignore-not-found -o jsonpath={.metadata.uid}"
+          register: previous
+          changed_when: false
         - name: Submit monitoring release
           ansible.builtin.command:
             cmd: "{{ rke2_kubectl }} apply -f -"
@@ -36,9 +40,9 @@
           register: release
           changed_when: "'unchanged' not in release.stdout"
         - name: Wait for the Helm installation job
-          ansible.builtin.command: "{{ rke2_kubectl }} -n kube-system get job helm-install-monitoring"
+          ansible.builtin.command: "{{ rke2_kubectl }} -n kube-system get job helm-install-monitoring -o jsonpath={.metadata.uid}"
           register: job
-          until: job.rc == 0
+          until: job.rc == 0 and (not release.changed or job.stdout != previous.stdout)
           retries: 30
           delay: 4
           changed_when: false

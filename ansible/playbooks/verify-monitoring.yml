@@ -20,6 +20,7 @@
             - daemonset/monitoring-prometheus-node-exporter
             - deployment/monitoring-kube-state-metrics
             - deployment/monitoring-grafana
+            - deployment/thanos-query
             - statefulset/prometheus-monitoring-kube-prometheus-prometheus
             - statefulset/alertmanager-monitoring-kube-prometheus-alertmanager
         - name: Check persistent storage, services, scrape data and alert routing
@@ -28,24 +29,44 @@
               - python3
               - -c
               - |
-                import json, subprocess, urllib.parse
+                import json, subprocess
                 def get(*args):
                     return json.loads(subprocess.check_output([{{ rke2_kubectl.split() | map('to_json') | join(', ') }}, 'get', *args]))
                 def api(service, path):
                     return get('--raw', '/api/v1/namespaces/monitoring/services/' + service + '/proxy/' + path)
-                def prom(path):
-                    return api('monitoring-kube-prometheus-prometheus:http-web', 'api/v1/' + path)['data']
+                def pod(name, port, path):
+                    return get('--raw', f'/api/v1/namespaces/monitoring/pods/{name}:{port}/proxy/{path}')
+                def replicas(app, expected):
+                    items = get('pods','-n','monitoring','-l','app.kubernetes.io/name='+app,'-o','json')['items']
+                    assert len(items) == expected, (app, 'unexpected replica count', len(items))
+                    assert len({p['spec']['nodeName'] for p in items}) == expected, app + ' replicas co-located'
+                    return [p['metadata']['name'] for p in items]
                 pvcs = get('pvc','-n','monitoring','-o','json')['items']
                 bound = [p for p in pvcs if p['status']['phase']=='Bound' and p['spec']['storageClassName']=='local-lvm']
-                assert len(bound) >= 3, 'Expected three bound local-lvm claims'
+                assert len(bound) >= 6, 'Expected six bound local-lvm claims'
                 assert api('monitoring-grafana:http-web','api/health')['database']=='ok', 'Grafana DB unavailable'
-                assert prom('alertmanagers')['activeAlertmanagers'], 'No active Alertmanager'
-                for metric in ['node_uname_info','kube_node_info','kubelet_node_name']:
-                    result = prom('query?query='+urllib.parse.quote(metric))['result']
-                    assert len(result) >= {{ groups.guests | length }}, metric + ' missing node samples'
-                assert any(r['name']=='OpenEBSNodePluginUnavailable' for g in prom('rules')['groups'] for r in g['rules']), 'Storage rule missing'
-                down = [t['scrapeUrl'] for t in prom('targets')['activeTargets'] if t['health']=='down']
-                assert not down, 'Unhealthy targets: ' + str(down)
+                nodes = {{ groups.guests | length }}
+                for name in replicas('alertmanager', 3):
+                    cluster = pod(name,9093,'api/v2/status')['cluster']
+                    assert cluster['status']=='ready' and len(cluster['peers'])==3, (name,cluster)
+                for name in replicas('prometheus', 2):
+                    def prom(path):
+                        return pod(name,9090,'api/v1/'+path)['data']
+                    assert len(prom('alertmanagers')['activeAlertmanagers'])==3, name + ' missing Alertmanagers'
+                    for metric in ['node_uname_info','kube_node_info','kubelet_node_name']:
+                        result = prom('query?query='+metric)['result']
+                        assert len(result) >= nodes, (name, metric, 'missing node samples')
+                    assert any(r['name']=='OpenEBSNodePluginUnavailable' for g in prom('rules')['groups'] for r in g['rules']), 'Storage rule missing'
+                    down = [t['scrapeUrl'] for t in prom('targets')['activeTargets'] if t['health']=='down']
+                    assert not down, (name, 'Unhealthy targets', down)
+                for name in replicas('thanos-query', 2):
+                    def samples(dedup):
+                        reply = pod(name,9090,'api/v1/query?query=kube_node_info&partial_response=false&dedup='+dedup)
+                        return [x['metric'] for x in reply['data']['result']]
+                    raw, merged = samples('false'), samples('true')
+                    assert len({m['prometheus_replica'] for m in raw})==2, name + ' missing sidecar'
+                    assert len(raw)==2*nodes and len(merged)==nodes, (name,len(raw),len(merged))
+                    assert len({m['node'] for m in merged})==nodes, name + ' missing nodes'
           register: checks
           retries: 18
           delay: 10

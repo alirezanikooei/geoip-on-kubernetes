@@ -35,9 +35,36 @@ manifest digests. Check the rendered images including the config reloader
 when changing chart versions. For production use approved registry hosts
 in values.yaml and retain verified digests.
 
-Verification waits for workloads, bound claims, Grafana DB health,
-Prometheus samples from all nodes, the storage alert, active Alertmanager
-discovery and healthy targets. It does not test external delivery.
+## HA rollout and checks
+
+Use the same commands above to upgrade the existing release in place.
+Do not uninstall the chart or remove PVCs. The Helm job upgrades the release
+and the Prometheus Operator reconciles the StatefulSets asynchronously.
+The first upgrade can briefly interrupt queries and alerting. Keep all
+three VMs healthy during rollout. It needs 12 GiB of additional local
+capacity and a free Alertmanager slot on each node. A new Prometheus
+replica begins with empty history.
+
+Each Prometheus scrapes all targets and evaluates rules. Each Thanos
+sidecar exposes its local Prometheus through the StoreAPI. Both Query
+pods use DNS SRV discovery via the headless service in cluster.local.
+Grafana keeps its prometheus datasource UID and queries the internal
+thanos-query service. The replica label is prometheus_replica.
+Alert delivery goes directly from each Prometheus to all Alertmanagers.
+
+Verification checks placement on different nodes, three healthy peers
+per Alertmanager, discovery from both Prometheus instances, the Grafana
+database, claims, targets, samples and the custom rule. Each Query pod
+must return six kube_node_info series with deduplication disabled and
+three when enabled. This does not simulate node failure or test paging.
+
+From a server as root inspect discovery and placement with
+
+```sh
+kubectl -n monitoring get pods,pvc,pdb -o wide
+kubectl -n monitoring get endpointslices -l kubernetes.io/service-name=monitoring-kube-prometheus-thanos-discovery
+kubectl -n monitoring logs deploy/thanos-query --tail=40
+```
 
 ## Access and troubleshooting
 
@@ -71,10 +98,15 @@ kubectl -n monitoring get prometheusrules,servicemonitors
 
 ## Operating boundaries
 
-Prometheus uses a 10 GiB local PVC with seven days or 8 GB retention,
-whichever is reached first. Alertmanager and Grafana each use 1 GiB.
-Each has one replica. Losing a node can interrupt the associated service.
-Retain preserves released volumes. Review them before reinstalling.
+Each Prometheus uses a separate 10 GiB local PVC with seven days or
+8 GB retention. Each of three Alertmanagers uses 1 GiB. Grafana remains
+a single SQLite instance with 1 GiB until shared PostgreSQL is available.
+The six claims total 24 GiB. Retain preserves released volumes.
+No object storage or historical backfill is configured. A failed node's
+disk stays local. Earlier samples unique to that disk become unavailable.
+All VMs share one physical host and NVMe. Disruption budgets limit
+voluntary evictions, not outages or direct deletions. Hard anti-affinity
+requires distinct nodes for replicas of the same component.
 
 RKE2 exposes etcd, scheduler, controller manager and kube-proxy metrics on
 loopback only in this lab. Their monitors and rule groups are disabled.
