@@ -1,0 +1,72 @@
+- name: Exercise the configured SMTP receiver with one temporary warning
+  hosts: guests
+  gather_facts: false
+  become: true
+  vars_files:
+    - ../roles/rke2/defaults/main.yml
+  tasks:
+    - name: Choose a unique alert name for both email subjects
+      ansible.builtin.set_fact:
+        alert_name: "SREEmailTest_{{ 1000000000000 | random }}"
+      run_once: true
+    - name: Show the inbox search term
+      ansible.builtin.debug:
+        msg: "Search for {{ alert_name }}. Expect FIRING and RESOLVED about five minutes apart."
+      run_once: true
+    - name: Check both SMTP phases and remove the temporary rule
+      run_once: true
+      block:
+        - name: Check all three email receivers and record initial counters
+          ansible.builtin.command:
+            argv: "{{ ['python3', '-', alert_name, 'baseline'] + rke2_kubectl.split() }}"
+            stdin: "{{ lookup('file', playbook_dir ~ '/../../scripts/check-email.py') }}"
+          register: initial
+          changed_when: false
+        - name: Create a warning with a ten-minute safety expiry
+          ansible.builtin.command:
+            cmd: "{{ rke2_kubectl }} -n monitoring create -f -"
+            stdin: |
+              apiVersion: monitoring.coreos.com/v1
+              kind: PrometheusRule
+              metadata:
+                name: {{ alert_name | lower | replace('_', '-') }}
+                labels: {release: monitoring}
+              spec:
+                groups:
+                  - name: {{ alert_name }}
+                    interval: 10s
+                    rules:
+                      - alert: {{ alert_name }}
+                        expr: vector(time()) < {{ (initial.stdout | from_json).expires }}
+                        for: 20s
+                        labels: {namespace: monitoring, severity: warning}
+                        annotations:
+                          summary: Synthetic SMTP test. No incident or action required.
+          register: created
+          changed_when: true
+        - name: Wait for the active warning and a successful email request
+          ansible.builtin.command:
+            argv: "{{ ['python3', '-', alert_name, 'firing', initial.stdout] + rke2_kubectl.split() }}"
+            stdin: "{{ lookup('file', playbook_dir ~ '/../../scripts/check-email.py') }}"
+          register: firing
+          changed_when: false
+        - name: Clear the warning while keeping the rule installed
+          ansible.builtin.command:
+            argv: "{{ rke2_kubectl.split() + ['-n','monitoring','patch','prometheusrule',alert_name | lower | replace('_','-'),'--type=json','-p', patch | to_json] }}"
+          vars:
+            patch:
+              - {op: replace, path: /spec/groups/0/rules/0/expr, value: 'vector(1) == 0'}
+          changed_when: true
+        - name: Wait for recovery and a second successful email request (up to 8 minutes)
+          ansible.builtin.command:
+            argv: "{{ ['python3', '-', alert_name, 'resolved', firing.stdout] + rke2_kubectl.split() }}"
+            stdin: "{{ lookup('file', playbook_dir ~ '/../../scripts/check-email.py') }}"
+          changed_when: false
+        - name: Report the evidence
+          ansible.builtin.debug:
+            msg: "Both state transitions and SMTP activity observed. Verify both {{ alert_name }} subjects in the inbox."
+      always:
+        - name: Remove this run's rule only
+          ansible.builtin.command: "{{ rke2_kubectl }} -n monitoring delete prometheusrule {{ alert_name | lower | replace('_', '-') }} --ignore-not-found"
+          when: created is defined and created is changed
+          changed_when: true

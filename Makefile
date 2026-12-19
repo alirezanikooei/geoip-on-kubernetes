@@ -87,13 +87,17 @@ monitoring: monitoring-check
 verify-monitoring: check-config
 	$(K8S) playbooks/verify-monitoring.yml
 
-.PHONY: alerting-check alerting test-alerting
+.PHONY: alerting-check alerting test-alerting test-alerting-email
 alerting-check: check-config
 	$(K8S) playbooks/alerting.yml --syntax-check
 	$(K8S) playbooks/test-alerting.yml --syntax-check
+	$(K8S) playbooks/test-alerting-email.yml --syntax-check
 
 alerting: alerting-check
 	$(K8S) playbooks/alerting.yml
 
 test-alerting: alerting-check
 	$(K8S) playbooks/test-alerting.yml
+
+test-alerting-email: alerting-check
+	$(K8S) playbooks/test-alerting-email.yml

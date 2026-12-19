@@ -48,3 +48,24 @@ and repeat hourly. Warnings wait 30 seconds and repeat every four hours.
 Both notify on resolution. Watchdog, informational and synthetic test alerts
 are excluded from email. A matching critical alert inhibits a warning with
 the same namespace, alert name, instance and pod.
+
+## Real SMTP test
+
+Run `make test-alerting-email` once after configuring SMTP. This explicitly
+sends real notifications to the configured recipient using the warning route.
+No credential exports are needed. Search the inbox and spam folder for the
+printed SREEmailTest identifier. Confirm both FIRING and RESOLVED subjects.
+
+The test checks each peer for the receiver, captures email request counters,
+creates a unique warning, and waits for active state and SMTP activity.
+It clears the condition and checks recovery and another email request.
+Expect a 20-second pending interval, 30-second group wait, and up to about
+five minutes between emails due to grouping. Do not run simultaneous tests.
+The counters are aggregate per integration. Other alerts can affect the
+result, and SMTP acceptance alone cannot verify inbox delivery.
+
+The rule expires logically after ten minutes even if the controller is
+interrupted. The playbook attempts deletion on success and failure.
+If interrupted, inspect `kubectl -n monitoring get prometheusrule | grep sreemailtest-`
+and delete only the matching leftover rule. If notification requests fail,
+check Alertmanager logs privately and verify SMTP credentials and connectivity.
