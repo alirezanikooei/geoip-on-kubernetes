@@ -1,0 +1,74 @@
+# Ansible applies the pinned CRDs before the RKE2 Helm controller runs.
+crds:
+  enabled: false
+# RKE2 binds these endpoints to loopback. Keep them private.
+kubeControllerManager: {enabled: false}
+kubeScheduler: {enabled: false}
+kubeEtcd: {enabled: false}
+kubeProxy: {enabled: false}
+defaultRules:
+  rules:
+    etcd: false
+    kubeControllerManager: false
+    kubeProxy: false
+    kubeSchedulerAlerting: false
+    kubeSchedulerRecording: false
+grafana:
+  testFramework: {enabled: false}
+  initChownData: {enabled: false}
+  securityContext:
+    fsGroup: 472
+  deploymentStrategy:
+    type: Recreate
+  persistence:
+    enabled: true
+    storageClassName: local-lvm
+    size: 1Gi
+  resources:
+    requests: {cpu: 100m, memory: 192Mi}
+  sidecar:
+    dashboards:
+      searchNamespace: monitoring
+    datasources:
+      searchNamespace: monitoring
+prometheus:
+  prometheusSpec:
+    replicas: 1
+    retention: 7d
+    retentionSize: 8GB
+    scrapeInterval: 30s
+    evaluationInterval: 30s
+    resources:
+      requests: {cpu: 250m, memory: 768Mi}
+    storageSpec:
+      volumeClaimTemplate:
+        spec:
+          storageClassName: local-lvm
+          accessModes: [ReadWriteOnce]
+          resources:
+            requests: {storage: 10Gi}
+alertmanager:
+  alertmanagerSpec:
+    replicas: 1
+    resources:
+      requests: {cpu: 25m, memory: 64Mi}
+    storage:
+      volumeClaimTemplate:
+        spec:
+          storageClassName: local-lvm
+          accessModes: [ReadWriteOnce]
+          resources:
+            requests: {storage: 1Gi}
+additionalPrometheusRulesMap:
+  storage-health:
+    groups:
+      - name: storage.health
+        rules:
+          - alert: OpenEBSNodePluginUnavailable
+            expr: kube_daemonset_status_number_unavailable{namespace="openebs",daemonset="lvm-localpv-node"} > 0
+            for: 5m
+            labels:
+              severity: warning
+            annotations:
+              summary: OpenEBS LVM node plugin unavailable
+              description: Check node readiness and the lvm-localpv-node DaemonSet before scheduling new claims.

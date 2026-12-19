@@ -1,0 +1,53 @@
+- name: Verify monitoring through the API on a server
+  hosts: guests
+  gather_facts: false
+  become: true
+  vars_files:
+    - ../roles/rke2/defaults/main.yml
+  tasks:
+    - name: Check release and live data
+      run_once: true
+      block:
+        - name: Wait for workloads including Operator-created StatefulSets
+          ansible.builtin.command: "{{ rke2_kubectl }} -n monitoring rollout status {{ item }} --timeout=300s"
+          register: rollout
+          until: rollout.rc == 0
+          retries: 3
+          delay: 10
+          changed_when: false
+          loop:
+            - deployment/monitoring-kube-prometheus-operator
+            - daemonset/monitoring-prometheus-node-exporter
+            - deployment/monitoring-kube-state-metrics
+            - deployment/monitoring-grafana
+            - statefulset/prometheus-monitoring-kube-prometheus-prometheus
+            - statefulset/alertmanager-monitoring-kube-prometheus-alertmanager
+        - name: Check persistent storage, services, scrape data and alert routing
+          ansible.builtin.command:
+            argv:
+              - python3
+              - -c
+              - |
+                import json, subprocess, urllib.parse
+                def get(*args):
+                    return json.loads(subprocess.check_output([{{ rke2_kubectl.split() | map('to_json') | join(', ') }}, 'get', *args]))
+                def api(service, path):
+                    return get('--raw', '/api/v1/namespaces/monitoring/services/' + service + '/proxy/' + path)
+                def prom(path):
+                    return api('monitoring-kube-prometheus-prometheus:http-web', 'api/v1/' + path)['data']
+                pvcs = get('pvc','-n','monitoring','-o','json')['items']
+                bound = [p for p in pvcs if p['status']['phase']=='Bound' and p['spec']['storageClassName']=='local-lvm']
+                assert len(bound) >= 3, 'Expected three bound local-lvm claims'
+                assert api('monitoring-grafana:http-web','api/health')['database']=='ok', 'Grafana DB unavailable'
+                assert prom('alertmanagers')['activeAlertmanagers'], 'No active Alertmanager'
+                for metric in ['node_uname_info','kube_node_info','kubelet_node_name']:
+                    result = prom('query?query='+urllib.parse.quote(metric))['result']
+                    assert len(result) >= {{ groups.guests | length }}, metric + ' missing node samples'
+                assert any(r['name']=='OpenEBSNodePluginUnavailable' for g in prom('rules')['groups'] for r in g['rules']), 'Storage rule missing'
+                down = [t['scrapeUrl'] for t in prom('targets')['activeTargets'] if t['health']=='down']
+                assert not down, 'Unhealthy targets: ' + str(down)
+          register: checks
+          retries: 18
+          delay: 10
+          until: checks.rc == 0
+          changed_when: false

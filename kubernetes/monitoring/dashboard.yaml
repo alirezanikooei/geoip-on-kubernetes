@@ -1,0 +1,34 @@
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: sre-storage-dashboard
+  namespace: monitoring
+  labels:
+    grafana_dashboard: "1"
+data:
+  sre-storage.json: |
+    {
+      "uid": "sre-storage", "title": "SRE / Local storage", "schemaVersion": 39,
+      "refresh": "30s", "time": {"from": "now-6h", "to": "now"},
+      "panels": [
+        {
+          "id": 1, "type": "stat", "title": "Ready OpenEBS node plugins",
+          "gridPos": {"x":0,"y":0,"w":12,"h":5},
+          "datasource": {"type":"prometheus","uid":"prometheus"},
+          "targets": [{"refId":"A","expr":"kube_daemonset_status_number_ready{namespace=\"openebs\",daemonset=\"lvm-localpv-node\"}","instant":true}]
+        },
+        {
+          "id": 2, "type": "stat", "title": "Pending claims",
+          "gridPos": {"x":12,"y":0,"w":12,"h":5},
+          "datasource": {"type":"prometheus","uid":"prometheus"},
+          "targets": [{"refId":"A","expr":"sum(kube_persistentvolumeclaim_status_phase{phase=\"Pending\"})","instant":true}]
+        },
+        {
+          "id": 3, "type": "timeseries", "title": "Mounted PVC space used",
+          "gridPos": {"x":0,"y":5,"w":24,"h":10},
+          "fieldConfig":{"defaults":{"unit":"percent","min":0,"max":100}},
+          "datasource": {"type":"prometheus","uid":"prometheus"},
+          "targets": [{"refId":"A","expr":"max by (namespace,persistentvolumeclaim) (100 * kubelet_volume_stats_used_bytes / kubelet_volume_stats_capacity_bytes)","legendFormat":"{{namespace}} / {{persistentvolumeclaim}}"}]
+        }
+      ]
+    }

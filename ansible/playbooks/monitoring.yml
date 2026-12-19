@@ -1,0 +1,72 @@
+- import_playbook: preload-images.yml
+  vars:
+    cache_dir: monitoring
+    archive_name: monitoring.tar
+
+- name: Deploy monitoring through the RKE2 Helm controller
+  hosts: guests
+  become: true
+  gather_facts: false
+  any_errors_fatal: true
+  vars_files:
+    - ../roles/rke2/defaults/main.yml
+  vars:
+    cache: "{{ playbook_dir }}/../../.cache/monitoring"
+    manifests: "{{ playbook_dir }}/../../kubernetes/monitoring"
+  tasks:
+    - name: Manage cluster resources from one server
+      run_once: true
+      block:
+        - name: Require local storage and Helm controller API
+          ansible.builtin.command: "{{ rke2_kubectl }} get sc/local-lvm crd/helmcharts.helm.cattle.io"
+          changed_when: false
+        - name: Install pinned Operator CRDs without large client-side annotations
+          ansible.builtin.command:
+            cmd: "{{ rke2_kubectl }} apply --server-side --field-manager=arvan-monitoring -f -"
+            stdin: "{{ lookup('file', cache ~ '/crds.yaml') }}"
+          register: crds
+          changed_when: false
+        - name: Wait for monitoring APIs
+          ansible.builtin.command: "{{ rke2_kubectl }} wait --for=condition=Established --timeout=90s crd/{{ item }}.monitoring.coreos.com"
+          loop: [prometheuses, alertmanagers, prometheusrules, servicemonitors, podmonitors]
+          changed_when: false
+        - name: Read verified packaged chart on workstation
+          ansible.builtin.slurp:
+            src: "{{ cache }}/stack.tgz"
+          delegate_to: localhost
+          become: false
+          register: chart
+        - name: Submit monitoring release
+          ansible.builtin.command:
+            cmd: "{{ rke2_kubectl }} apply --server-side --field-manager=arvan-monitoring -f -"
+            stdin: |
+              apiVersion: helm.cattle.io/v1
+              kind: HelmChart
+              metadata:
+                name: monitoring
+                namespace: kube-system
+              spec:
+                targetNamespace: monitoring
+                createNamespace: true
+                failurePolicy: abort
+                timeout: 15m
+                chartContent: "{{ chart.content }}"
+                valuesContent: |
+                  {{ lookup('file', manifests ~ '/values.yaml') | indent(4) }}
+          changed_when: true
+        - name: Wait for the Helm installation job
+          ansible.builtin.command: "{{ rke2_kubectl }} -n kube-system get job helm-install-monitoring"
+          register: job
+          until: job.rc == 0
+          retries: 30
+          delay: 4
+          changed_when: false
+        - name: Check Helm completion
+          ansible.builtin.command: "{{ rke2_kubectl }} -n kube-system wait --for=condition=complete job/helm-install-monitoring --timeout=16m"
+          changed_when: false
+        - name: Provision storage dashboard through the Grafana sidecar
+          ansible.builtin.command:
+            cmd: "{{ rke2_kubectl }} apply -f -"
+            stdin: "{{ lookup('file', manifests ~ '/dashboard.yaml') }}"
+          register: dashboard
+          changed_when: "'unchanged' not in dashboard.stdout"

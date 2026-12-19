@@ -10,3 +10,5 @@ crash*.log
 
 .cache/rke2/
 .cache/storage/
+.cache/monitoring/
+__pycache__/

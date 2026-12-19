@@ -129,3 +129,7 @@ See the [cache and access instructions](docs/kubernetes.md#reuse-the-rke2-archiv
 
 See [OpenEBS LVM deployment and verification](docs/storage.md) for running clusters
 and fresh builds. Terraform owns all VM disk attachments.
+
+## Monitoring
+
+See [RKE2 monitoring deployment and verification](docs/monitoring.md).

@@ -75,3 +75,17 @@ storage: storage-check
 
 verify-storage: check-config
 	$(K8S) playbooks/verify-storage.yml
+
+.PHONY: cache-monitoring monitoring-check monitoring verify-monitoring
+cache-monitoring:
+	python3 scripts/cache-monitoring.py
+
+monitoring-check: check-config cache-monitoring
+	$(K8S) playbooks/monitoring.yml --syntax-check
+	$(K8S) playbooks/verify-monitoring.yml --syntax-check
+
+monitoring: monitoring-check
+	$(K8S) playbooks/monitoring.yml
+
+verify-monitoring: check-config
+	$(K8S) playbooks/verify-monitoring.yml
