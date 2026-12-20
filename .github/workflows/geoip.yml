@@ -124,5 +124,8 @@ jobs:
           image="ghcr.io/${GITHUB_REPOSITORY_OWNER,,}/geoip-api:${GITHUB_REF_NAME#geoip-v}"
           docker tag geoip-api:local "$image"
           echo "$TOKEN" | docker login ghcr.io -u "$GITHUB_ACTOR" --password-stdin
-          docker push "$image"
-          docker inspect --format '{{range .RepoDigests}}{{println .}}{{end}}' "$image" >> "$GITHUB_STEP_SUMMARY"
+          # Publish the tested RKE2 platform without an extra OCI index or attestation manifests.
+          docker push --platform linux/amd64 "$image"
+          digest=$(docker buildx imagetools inspect "$image" --format '{{.Manifest.Digest}}')
+          [[ "$digest" =~ ^sha256:[0-9a-f]{64}$ ]]
+          echo "${image%:*}@$digest" >> "$GITHUB_STEP_SUMMARY"
