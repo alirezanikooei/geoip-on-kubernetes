@@ -1,0 +1,34 @@
+apiVersion: postgresql.cnpg.io/v1
+kind: Cluster
+metadata:
+  name: geoip-db
+  namespace: database
+spec:
+  instances: 3
+  imageName: "{{ postgres_image_prefix }}/postgresql:17.12-system-trixie@sha256:a2a1338e8d011ccbe77e1ea88a6b4b526104adc0830c5fd227d6b887e3d4d3d7"
+  enableSuperuserAccess: false
+  bootstrap:
+    initdb:
+      database: geoip
+      owner: geoip
+      dataChecksums: true
+  storage:
+    storageClass: local-lvm
+    size: 10Gi
+  affinity:
+    enablePodAntiAffinity: true
+    podAntiAffinityType: required
+    topologyKey: kubernetes.io/hostname
+  resources:
+    requests:
+      cpu: 250m
+      memory: 512Mi
+    limits:
+      memory: 1Gi
+  postgresql:
+    synchronous:
+      method: any
+      number: 1
+      dataDurability: required
+    parameters:
+      shared_buffers: 256MB

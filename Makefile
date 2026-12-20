@@ -105,3 +105,15 @@ test-alerting-email: alerting-check
 .PHONY: test-rules
 test-rules:
 	PATH="$(CURDIR)/.cache/bin:$$PATH" python3 scripts/test-rules.py
+
+.PHONY: postgres-check postgres verify-postgres
+postgres-check: check-config
+	$(K8S) playbooks/postgres.yml --syntax-check
+	$(K8S) playbooks/verify-postgres.yml --syntax-check
+
+postgres: postgres-check
+	$(K8S) playbooks/postgres.yml
+	$(MAKE) verify-postgres
+
+verify-postgres: check-config
+	$(K8S) playbooks/verify-postgres.yml

@@ -1,0 +1,51 @@
+- name: Deploy CloudNativePG and the GeoIP database
+  hosts: guests
+  become: true
+  gather_facts: false
+  any_errors_fatal: true
+  vars_files:
+    - ../roles/rke2/defaults/main.yml
+  vars:
+    manifests: "{{ playbook_dir }}/../../kubernetes/postgres"
+    postgres_image_prefix: "{{ lookup('env', 'CNPG_IMAGE_PREFIX', default='ghcr.io/cloudnative-pg') }}"
+  tasks:
+    - name: Manage cluster resources from one server
+      run_once: true
+      block:
+        - name: Require storage, Helm controller and monitoring APIs
+          ansible.builtin.command: "{{ rke2_kubectl }} get sc/local-lvm crd/helmcharts.helm.cattle.io crd/podmonitors.monitoring.coreos.com"
+          changed_when: false
+        - name: Record previous installation job
+          ansible.builtin.command: "{{ rke2_kubectl }} -n kube-system get job helm-install-cnpg --ignore-not-found -o jsonpath={.metadata.uid}"
+          register: previous
+          changed_when: false
+        - name: Submit the operator chart
+          ansible.builtin.command:
+            cmd: "{{ rke2_kubectl }} apply -f -"
+            stdin: "{{ lookup('template', manifests ~ '/operator.yaml.j2') }}"
+          register: release
+          changed_when: "'unchanged' not in release.stdout"
+        - name: Wait for the current Helm job
+          ansible.builtin.command: "{{ rke2_kubectl }} -n kube-system get job helm-install-cnpg -o jsonpath={.metadata.uid}"
+          register: job
+          until: job.rc == 0 and (not release.changed or job.stdout != previous.stdout)
+          retries: 30
+          delay: 4
+          changed_when: false
+        - name: Require completed installation and ready admission webhooks
+          ansible.builtin.command: "{{ rke2_kubectl }} {{ item }}"
+          loop:
+            - -n kube-system wait --for=condition=complete job/helm-install-cnpg --timeout=11m
+            - wait --for=condition=Established crd/clusters.postgresql.cnpg.io --timeout=60s
+            - -n cnpg-system rollout status deployment/cnpg-cloudnative-pg --timeout=300s
+          changed_when: false
+        - name: Reconcile namespace, database and monitoring
+          ansible.builtin.command:
+            cmd: "{{ rke2_kubectl }} apply -f -"
+            stdin: "{{ lookup('template', manifests ~ '/' ~ item) }}"
+          loop: [namespace.yaml, cluster.yaml.j2, monitor.yaml]
+          register: resource
+          changed_when: "'unchanged' not in resource.stdout"
+          retries: 6
+          delay: 5
+          until: resource.rc == 0

@@ -133,3 +133,7 @@ and fresh builds. Terraform owns all VM disk attachments.
 ## Monitoring
 
 See [RKE2 monitoring deployment and verification](docs/monitoring.md).
+
+## PostgreSQL
+
+See [CloudNativePG deployment and replication checks](docs/postgres.md).

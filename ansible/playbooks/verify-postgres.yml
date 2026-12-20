@@ -1,0 +1,79 @@
+- name: Verify the GeoIP database without writing data
+  hosts: guests
+  become: true
+  gather_facts: false
+  any_errors_fatal: true
+  vars_files:
+    - ../roles/rke2/defaults/main.yml
+  tasks:
+    - name: Check database from one server
+      run_once: true
+      block:
+        - name: Wait for all three instances
+          ansible.builtin.command: "{{ rke2_kubectl }} -n database get clusters.postgresql.cnpg.io geoip-db -o json"
+          register: cluster
+          until: >-
+            cluster.rc == 0 and
+            ((cluster.stdout | from_json).status.readyInstances | default(0)) == 3 and
+            (cluster.stdout | from_json).status.currentPrimary is defined
+          retries: 120
+          delay: 5
+          changed_when: false
+        - name: Read placement and storage
+          ansible.builtin.command: "{{ rke2_kubectl }} -n database get {{ item }} -l cnpg.io/cluster=geoip-db -o json"
+          loop: [pods, pvc]
+          register: objects
+          changed_when: false
+        - name: Require three hosts and three bound local volumes
+          vars:
+            pods: "{{ (objects.results[0].stdout | from_json)['items'] }}"
+            claims: "{{ (objects.results[1].stdout | from_json)['items'] }}"
+          ansible.builtin.assert:
+            that:
+              - pods | map(attribute='spec.nodeName') | unique | length == 3
+              - claims | selectattr('status.phase', 'equalto', 'Bound') | selectattr('spec.storageClassName', 'equalto', 'local-lvm') | selectattr('status.capacity.storage', 'equalto', '10Gi') | list | length == 3
+        - name: Confirm writer service and application Secret exist
+          ansible.builtin.command: "{{ rke2_kubectl }} -n database get service/geoip-db-rw secret/geoip-db-app -o name"
+          changed_when: false
+        - name: Confirm primary has two streaming quorum candidates and requires one acknowledgement
+          ansible.builtin.command:
+            argv:
+              - "{{ rke2_data }}/bin/kubectl"
+              - "--kubeconfig=/etc/rancher/rke2/rke2.yaml"
+              - -n
+              - database
+              - exec
+              - "{{ (cluster.stdout | from_json).status.currentPrimary }}"
+              - -c
+              - postgres
+              - --
+              - psql
+              - -XAt
+              - -d
+              - geoip
+              - -c
+              - >-
+                SELECT NOT pg_is_in_recovery()
+                AND current_setting('synchronous_commit') = 'on'
+                AND current_setting('synchronous_standby_names') ~* '^ANY[ ]+1[ (]'
+                AND count(*) = 2 FROM pg_stat_replication
+                WHERE state = 'streaming' AND sync_state = 'quorum';
+          register: replication
+          until: replication.rc == 0 and replication.stdout == 't'
+          retries: 24
+          delay: 5
+          changed_when: false
+        - name: Confirm both Prometheus replicas scrape all three instances
+          vars:
+            query: 'up{namespace="database",pod=~"geoip-db-[0-9]+"} == 1'
+          ansible.builtin.command: >-
+            {{ rke2_kubectl }} get --raw
+            /api/v1/namespaces/monitoring/pods/prometheus-monitoring-kube-prometheus-prometheus-{{ item }}:9090/proxy/api/v1/query?query={{ query | urlencode }}
+          loop: [0, 1]
+          register: metrics
+          until: >-
+            metrics.rc == 0 and
+            (metrics.stdout | from_json).data.result | map(attribute='metric.pod') | unique | length == 3
+          retries: 30
+          delay: 5
+          changed_when: false
