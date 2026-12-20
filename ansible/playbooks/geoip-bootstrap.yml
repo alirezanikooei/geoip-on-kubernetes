@@ -1,0 +1,70 @@
+- name: Provision GeoIP identity and public trust bundle
+  hosts: guests
+  gather_facts: false
+  become: true
+  any_errors_fatal: true
+  vars_files:
+    - ../roles/rke2/defaults/main.yml
+  tasks:
+    - name: Bootstrap once on a Kubernetes server
+      run_once: true
+      block:
+        - name: Check prerequisites
+          ansible.builtin.command: "{{ rke2_kubectl }} get crd/databaseroles.postgresql.cnpg.io crd/servicemonitors.monitoring.coreos.com"
+          changed_when: false
+        - name: Check database health
+          ansible.builtin.command: "{{ rke2_kubectl }} -n database wait --for=condition=Ready cluster.postgresql.cnpg.io/geoip-db --timeout=90s"
+          changed_when: false
+        - name: Create restricted application namespace
+          ansible.builtin.command:
+            cmd: "{{ rke2_kubectl }} apply -f -"
+            stdin: |
+              apiVersion: v1
+              kind: Namespace
+              metadata:
+                name: geoip
+                labels:
+                  pod-security.kubernetes.io/enforce: restricted
+          register: ns
+          changed_when: "'unchanged' not in ns.stdout"
+        - name: Ask CloudNativePG to manage the runtime login and generate its password
+          ansible.builtin.command:
+            cmd: "{{ rke2_kubectl }} apply -f -"
+            stdin: "{{ lookup('file', playbook_dir ~ '/../../kubernetes/postgres/geoip-role.yaml') }}"
+          register: role_result
+          changed_when: "'unchanged' not in role_result.stdout"
+        - name: Wait for the role to be applied
+          ansible.builtin.command: "{{ rke2_kubectl }} -n database get databaserole geoip-runtime -o json"
+          register: dbrole
+          until: >-
+            dbrole.rc == 0 and
+            ((dbrole.stdout | from_json).status.applied | default(false)) and
+            (dbrole.stdout | from_json).status.observedGeneration == (dbrole.stdout | from_json).metadata.generation
+          retries: 60
+          delay: 5
+          changed_when: false
+        - name: Copy only the runtime password and public CA inside the control plane
+          ansible.builtin.command:
+            cmd: python3 -
+            stdin: |
+              import base64, json, subprocess
+              kubectl = "{{ rke2_kubectl }}".split()
+              def field(name, key):
+                  path = "{.data." + key.replace(".", "\\.") + "}"
+                  data = subprocess.check_output(kubectl + ["-n","database","get","secret",name,"-o","jsonpath="+path]).decode()
+                  if not data:
+                      raise ValueError("missing field " + key)
+                  return data
+              def apply(kind, name, key, value):
+                  current = subprocess.check_output(kubectl + ["-n","geoip","get",kind.lower(),name,
+                      "--ignore-not-found","-o","json"])
+                  if current and json.loads(current).get("data",{}).get(key) == value:
+                      return
+                  obj = dict(apiVersion="v1", kind=kind, metadata=dict(name=name, namespace="geoip"), data={key:value})
+                  subprocess.run(kubectl + ["apply","--server-side","--field-manager=geoip-bootstrap","-f","-"],
+                                 input=json.dumps(obj), text=True, check=True)
+              apply("ConfigMap", "geoip-ca", "ca.crt", base64.b64decode(field("geoip-db-ca","ca.crt")).decode())
+              apply("Secret", "geoip-runtime", "password", field("geoip-runtime","password"))
+          register: sync_result
+          no_log: true
+          changed_when: sync_result.stdout | length > 0

@@ -117,3 +117,23 @@ postgres: postgres-check
 
 verify-postgres: check-config
 	$(K8S) playbooks/verify-postgres.yml
+
+GEOIP_HELM ?= $(shell PATH="$(CURDIR)/.cache/bin:$$PATH" command -v helm)
+export GEOIP_HELM
+.PHONY: geoip-check geoip-bootstrap geoip verify-geoip
+geoip-check: check-config
+	test -x "$(GEOIP_HELM)"
+	"$(GEOIP_HELM)" lint --strict kubernetes/geoip
+	"$(GEOIP_HELM)" template geoip-api kubernetes/geoip -n geoip --set externalAPI=true >/dev/null
+	$(K8S) playbooks/geoip.yml --syntax-check
+	$(K8S) playbooks/verify-geoip.yml --syntax-check
+
+geoip-bootstrap: geoip-check
+	$(K8S) playbooks/geoip-bootstrap.yml
+
+geoip: geoip-check
+	$(K8S) playbooks/geoip.yml
+	$(MAKE) verify-geoip
+
+verify-geoip: check-config
+	$(K8S) playbooks/verify-geoip.yml

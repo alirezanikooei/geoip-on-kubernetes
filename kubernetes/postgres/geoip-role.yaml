@@ -1,0 +1,18 @@
+apiVersion: postgresql.cnpg.io/v1
+kind: DatabaseRole
+metadata:
+  name: geoip-runtime
+  namespace: database
+spec:
+  cluster:
+    name: geoip-db
+  name: geoip_runtime
+  login: true
+  superuser: false
+  createdb: false
+  createrole: false
+  connectionLimit: 32
+  databaseRoleReclaimPolicy: retain
+  password:
+    mode: generate
+    secret: geoip-runtime

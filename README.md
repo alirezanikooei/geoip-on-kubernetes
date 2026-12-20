@@ -146,3 +146,7 @@ See [RKE2 monitoring deployment and verification](docs/monitoring.md).
 ## PostgreSQL
 
 See [CloudNativePG deployment and replication checks](docs/postgres.md).
+
+## GeoIP deployment
+
+See the [Helm deployment, database bootstrap and verification guide](docs/geoip.md).

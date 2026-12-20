@@ -1,0 +1,41 @@
+- name: Verify the GeoIP release without generating application traffic
+  hosts: guests
+  gather_facts: false
+  become: true
+  any_errors_fatal: true
+  vars_files:
+    - ../roles/rke2/defaults/main.yml
+    - ../../kubernetes/geoip/values.yaml
+  tasks:
+    - name: Confirm deployment and scrape coverage
+      run_once: true
+      block:
+        - name: Require completed rollout
+          ansible.builtin.command: "{{ rke2_kubectl }} -n geoip rollout status deployment/geoip-api --timeout=120s"
+          changed_when: false
+        - name: Read API Pods
+          ansible.builtin.command: "{{ rke2_kubectl }} -n geoip get pods -l app.kubernetes.io/instance=geoip-api -o json"
+          register: pods
+          changed_when: false
+        - name: Require intended image and replica count
+          ansible.builtin.assert:
+            that:
+              - current | length == replicas
+              - current | map(attribute='spec.containers.0.image') | unique | list == [image.repository ~ '@' ~ image.digest]
+          vars:
+            current: "{{ (pods.stdout | from_json)['items'] | rejectattr('metadata.deletionTimestamp', 'defined') | list }}"
+        - name: Check both Prometheus instances against current Pod names
+          ansible.builtin.command: >-
+            {{ rke2_kubectl }} get --raw
+            /api/v1/namespaces/monitoring/pods/prometheus-monitoring-kube-prometheus-prometheus-{{ item }}:9090/proxy/api/v1/query?query={{ expression | urlencode }}
+          vars:
+            expression: 'up{namespace="geoip",service="geoip-api"} == 1'
+            expected: "{{ (pods.stdout | from_json)['items'] | rejectattr('metadata.deletionTimestamp','defined') | map(attribute='metadata.name') | list }}"
+          register: scrape
+          until: >-
+            scrape.rc == 0 and
+            expected | difference((scrape.stdout | from_json).data.result | map(attribute='metric.pod') | list) | length == 0
+          retries: 30
+          delay: 5
+          changed_when: false
+          loop: [0, 1]

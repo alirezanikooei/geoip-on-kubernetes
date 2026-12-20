@@ -1,0 +1,36 @@
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: {{ .Release.Name }}-migrate
+  namespace: {{ .Values.database.namespace }}
+  annotations:
+    helm.sh/hook: pre-install,pre-upgrade
+    helm.sh/hook-delete-policy: before-hook-creation,hook-succeeded
+spec:
+  backoffLimit: 2
+  activeDeadlineSeconds: 900
+  ttlSecondsAfterFinished: 86400
+  template:
+    spec:
+      restartPolicy: Never
+      automountServiceAccountToken: false
+      nodeSelector: {kubernetes.io/arch: amd64}
+      containers:
+        - name: migrate
+          {{- include "geoip.container" . | nindent 10 }}
+          args: ["migrate"]
+          env:
+            {{- include "geoip.connection" . | nindent 12 }}
+            {{- range $key := list "username" "password" }}
+            - name: {{ if eq $key "username" }}PGUSER{{ else }}PGPASSWORD{{ end }}
+              valueFrom:
+                secretKeyRef:
+                  name: {{ $.Values.database.cluster }}-app
+                  key: {{ $key }}
+            {{- end }}
+      volumes:
+        - name: ca
+          secret:
+            secretName: {{ .Values.database.cluster }}-ca
+            items:
+              - {key: ca.crt, path: ca.crt}

@@ -1,0 +1,19 @@
+image:
+  repository: ghcr.io/alirezanikooei/geoip-api
+  digest: sha256:c8d63be11db9d68ed9631128e8b6ba45d7a037acfa15306a8f32d748a237e8d6
+replicas: 2
+cacheTTL: 168h
+# Enabling this sends cache misses to DB-IP and opens public HTTPS egress.
+externalAPI: false
+database:
+  namespace: database
+  cluster: geoip-db
+  name: geoip
+  runtimeSecret: geoip-runtime
+  caConfigMap: geoip-ca
+resources:
+  requests: {cpu: 50m, memory: 64Mi}
+  limits: {memory: 128Mi}
+monitoring:
+  namespace: monitoring
+  release: monitoring

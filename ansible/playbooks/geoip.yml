@@ -1,0 +1,60 @@
+- import_playbook: geoip-bootstrap.yml
+
+- name: Install the GeoIP Helm release once before the Flux handoff
+  hosts: guests
+  gather_facts: false
+  become: true
+  any_errors_fatal: true
+  vars_files:
+    - ../roles/rke2/defaults/main.yml
+  environment:
+    KUBECONFIG: /etc/rancher/rke2/rke2.yaml
+  tasks:
+    - name: Run Helm on one server with its existing local kubeconfig
+      run_once: true
+      block:
+        - name: Create temporary working directory
+          ansible.builtin.tempfile:
+            state: directory
+          register: stage
+          changed_when: false
+        - name: Stage the same Linux amd64 Helm CLI used for local validation
+          ansible.builtin.copy:
+            src: "{{ lookup('env', 'GEOIP_HELM') }}"
+            dest: "{{ stage.path }}/helm"
+            mode: "0700"
+          changed_when: false
+        - name: Check existing release including failures
+          ansible.builtin.command: "{{ stage.path }}/helm list -n geoip --all --filter ^geoip-api$ -o json"
+          register: releases
+          changed_when: false
+        - name: Stage application chart for initial installation
+          ansible.builtin.copy:
+            src: "{{ playbook_dir }}/../../kubernetes/geoip/"
+            dest: "{{ stage.path }}/chart/"
+            mode: "0600"
+          when: releases.stdout | from_json | length == 0
+        - name: Install with migration hook and wait for both replicas
+          ansible.builtin.command: >-
+            {{ stage.path }}/helm install geoip-api {{ stage.path }}/chart
+            --namespace geoip --atomic --timeout 20m
+          when: releases.stdout | from_json | length == 0
+        - name: Require existing release to be deployed at the expected version
+          ansible.builtin.assert:
+            that:
+              - (releases.stdout | from_json)[0].status == 'deployed'
+              - (releases.stdout | from_json)[0].chart == 'geoip-api-' ~ chart.version
+            fail_msg: Inspect the existing Helm release. This bootstrap never overwrites a release managed by Flux.
+          vars:
+            chart: "{{ lookup('file', playbook_dir ~ '/../../kubernetes/geoip/Chart.yaml') | from_yaml }}"
+          when: releases.stdout | from_json | length > 0
+        - name: Exercise PostgreSQL cache through the Service
+          ansible.builtin.command: "{{ stage.path }}/helm test geoip-api -n geoip --timeout 6m"
+          changed_when: true
+      always:
+        - name: Remove temporary CLI and chart
+          ansible.builtin.file:
+            path: "{{ stage.path }}"
+            state: absent
+          when: stage.path is defined
+          changed_when: false
