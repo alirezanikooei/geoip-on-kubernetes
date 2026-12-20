@@ -18,7 +18,9 @@ the YAML, run `helm template geoip-api kubernetes/geoip -n geoip`.
 ## Ownership and credentials
 
 - `make geoip-bootstrap` prepares only the namespace, DatabaseRole and connection
-  material. Run just this target if Flux should perform the first install.
+  material. It discovers the primary and grants CONNECT to geoip_runtime as
+  the database owner only when missing. Table permissions remain in migrations.
+  Run just this target if Flux should perform the first install.
 - CNPG generates the geoip_runtime password once. Ansible copies the password
   and public CA into geoip using the Kubernetes API on the control plane.
   No password is passed to Helm. After changing either, rerun bootstrap and

@@ -21,6 +21,11 @@ for file in server.key server.crt; do
 done
 sql() { docker exec -i "$db" psql -U postgres -d geoip -v ON_ERROR_STOP=1; }
 sql < local-roles.sql
+# First bootstrap grants CONNECT. The second must leave the ACL unchanged.
+first=$(sql < runtime-access.sql)
+second=$(sql < runtime-access.sql)
+echo "$first" | grep -qx GRANT
+if echo "$second" | grep -qx GRANT; then exit 1; fi
 sql <<'SQL'
 ALTER SYSTEM SET ssl = on;
 SELECT pg_reload_conf();

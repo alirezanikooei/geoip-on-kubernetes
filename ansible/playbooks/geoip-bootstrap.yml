@@ -43,6 +43,21 @@
           retries: 60
           delay: 5
           changed_when: false
+        - name: Discover the current writable instance
+          ansible.builtin.command: >-
+            {{ rke2_kubectl }} -n database get cluster.postgresql.cnpg.io geoip-db
+            -o jsonpath={.status.currentPrimary}
+          register: writer
+          changed_when: false
+          failed_when: writer.rc != 0 or not writer.stdout
+        - name: Ensure the runtime login can connect as part of role provisioning
+          ansible.builtin.command:
+            cmd: >-
+              {{ rke2_kubectl }} -n database exec -i {{ writer.stdout }} -c postgres --
+              psql -X -v ON_ERROR_STOP=1 -d geoip
+            stdin: "{{ lookup('file', playbook_dir ~ '/../../app/runtime-access.sql') }}"
+          register: access_result
+          changed_when: "'GRANT' in access_result.stdout_lines"
         - name: Copy only the runtime password and public CA inside the control plane
           ansible.builtin.command:
             cmd: python3 -

@@ -8,6 +8,7 @@ services:
       POSTGRES_DB: geoip
     volumes:
       - ./local-roles.sql:/docker-entrypoint-initdb.d/roles.sql:ro
+      - ./runtime-access.sql:/docker-entrypoint-initdb.d/runtime-access.sql:ro
     tmpfs:
       - /var/lib/postgresql/data
     healthcheck:
