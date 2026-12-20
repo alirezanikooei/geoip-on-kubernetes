@@ -13,3 +13,10 @@ crash*.log
 .cache/monitoring/
 __pycache__/
 .cache/bin/
+
+# Local interview brief and runtime-only configuration
+/General_SRE_Chanllenge_-_K8S_Ansible.pdf
+.env.*
+!.env.example
+*.mmdb
+*.mmdb.gz

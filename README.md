@@ -1,4 +1,13 @@
-# SRE challenge
+# GeoIP on Kubernetes
+
+This repository provisions a three-node RKE2 cluster on KVM for an IP-to-country API.
+The infrastructure includes Keepalived, Calico, OpenEBS LocalPV, CloudNativePG,
+Prometheus, Thanos Query, Grafana and [Alertmanager](docs/alerting.md).
+The Go API and its release pipeline are planned.
+
+The example lab runs on a single hypervisor. Replicas tolerate some VM failures,
+but the physical host and storage remain shared failure domains. Review the
+lab settings before provisioning disks or starting VMs.
 
 ## Review the environment
 
