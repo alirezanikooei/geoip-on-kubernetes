@@ -1,0 +1,39 @@
+- name: Bootstrap dedicated Flux controllers and Git sync
+  hosts: guests
+  gather_facts: false
+  become: true
+  any_errors_fatal: true
+  vars_files:
+    - ../roles/rke2/defaults/main.yml
+  tasks:
+    - name: Configure Flux once from a control plane server
+      run_once: true
+      block:
+        - name: Install pinned Flux components and namespace permissions
+          ansible.builtin.command:
+            cmd: "{{ rke2_kubectl }} apply --server-side --field-manager=ansible-flux -f -"
+            stdin: "{{ lookup('file', playbook_dir ~ '/../../' ~ item) }}"
+          loop:
+            - .cache/flux.yaml
+            - kubernetes/flux/access.yaml
+        - name: Wait for Flux APIs
+          ansible.builtin.command: >-
+            {{ rke2_kubectl }} wait --for=condition=Established --timeout=90s crd/{{ item }}
+          changed_when: false
+          loop:
+            - gitrepositories.source.toolkit.fluxcd.io
+            - helmcharts.source.toolkit.fluxcd.io
+            - helmreleases.helm.toolkit.fluxcd.io
+            - kustomizations.kustomize.toolkit.fluxcd.io
+        - name: Wait for controllers including cold image pulls
+          ansible.builtin.command: >-
+            {{ rke2_kubectl }} -n flux-system rollout status deployment/{{ item }}-controller --timeout=30m
+          changed_when: false
+          loop: [source, kustomize, helm]
+        - name: Connect the public repository and lab path
+          ansible.builtin.command:
+            cmd: "{{ rke2_kubectl }} apply -f -"
+            stdin: "{{ lookup('file', playbook_dir ~ '/../../kubernetes/flux/' ~ item) }}"
+          register: sync
+          changed_when: "'unchanged' not in sync.stdout"
+          loop: [source.yaml, sync.yaml]

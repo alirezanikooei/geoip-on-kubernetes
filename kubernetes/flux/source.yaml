@@ -1,0 +1,11 @@
+apiVersion: source.toolkit.fluxcd.io/v1
+kind: GitRepository
+metadata:
+  name: geoip-platform
+  namespace: flux-system
+spec:
+  interval: 1m
+  timeout: 3m
+  url: https://github.com/alirezanikooei/geoip-on-kubernetes.git
+  ref:
+    branch: main

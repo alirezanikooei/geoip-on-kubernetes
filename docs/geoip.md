@@ -1,19 +1,58 @@
 # GeoIP Helm deployment
 
-Use the repository root, an existing healthy CNPG cluster, Calico and the
-monitoring stack. Use a trusted Linux amd64 Helm 3 CLI (validated with 3.19.0)
-in PATH or set GEOIP_HELM to its absolute path. The lab also checks
-`.cache/bin/helm` first. The initial install temporarily stages that CLI and
-the local chart on one control-plane VM. The admin kubeconfig stays there.
+The lab uses Flux 2.10.2. Run from a Linux amd64 checkout with Python 3,
+PyYAML, curl, Git, Ansible and Helm 3 on PATH (or set GEOIP_HELM).
+Start with healthy CNPG, Calico and monitoring. The Kubernetes admin
+kubeconfig stays on the control plane.
 
 ```sh
-make geoip-check
-make geoip
-make verify-geoip
+make flux-check
+git push origin main
+make flux
+make verify-flux
 ```
 
-The check lints and renders the chart and validates playbook syntax. To inspect
-the YAML, run `helm template geoip-api kubernetes/geoip -n geoip`.
+The check downloads a checksum-pinned Flux CLI to .cache/bin on first use,
+renders the controllers, builds the lab overlay offline and validates Helm
+and Ansible. Bootstrap requires clean deployment files and HEAD matching
+public main. It prepares credentials, installs controllers and RBAC, then
+connects Git. Server-side apply may report changed even on a rerun.
+`make geoip` is an alias for the same bootstrap. Verification is included
+and can be repeated independently from an up-to-date main checkout.
+
+## Delivery
+
+The source controller polls public main every minute without a Git token.
+The kustomize controller reconciles only gitops/clusters/lab. The Helm
+controller manages geoip-api in geoip, using the existing release history
+in that namespace. Expect an upgrade on adoption, including migration and
+a Helm test that checks a second lookup for 8.8.8.8 is a cache HIT.
+On a fresh cluster Flux installs the release. Failed upgrades have one
+retry with rollback. Drift correction is enabled. Pruning is disabled so
+removing the release file does not uninstall it. Do not delete the live
+HelmRelease, which can trigger uninstall.
+
+Promote an image by reviewing a change to spec.values.image.digest in
+gitops/clusters/lab/release.yaml. Publishing an image alone does not deploy
+it. Bump kubernetes/geoip/Chart.yaml version for any chart change, since
+ChartVersion skips unchanged versions. Revert a digest commit to roll back
+an image. For a chart rollback publish the previous content at a new version.
+Changes to kubernetes/flux or controller pins require another bootstrap.
+
+Protect main and review changes to both the chart and GitOps path. This
+installation assumes a dedicated flux-system namespace. Controllers watch
+that namespace and have no cluster-admin binding. Helm can manage release
+Secrets and workloads in geoip and run Jobs in database. Job creation can
+indirectly access database credentials. Do not grant untrusted users merge
+or reconciliation access.
+
+To troubleshoot on a server as root, inspect the first unhealthy resource.
+
+```sh
+kubectl -n flux-system get deployments,gitrepositories,kustomizations,helmcharts,helmreleases
+kubectl -n flux-system describe helmrelease geoip-api
+kubectl -n flux-system get events --sort-by=.metadata.creationTimestamp
+```
 
 ## Ownership and credentials
 
@@ -25,13 +64,7 @@ the YAML, run `helm template geoip-api kubernetes/geoip -n geoip`.
   and public CA into geoip using the Kubernetes API on the control plane.
   No password is passed to Helm. After changing either, rerun bootstrap and
   roll out the API Pods. Automatic credential rotation is not configured.
-- `make geoip` includes bootstrap, performs the initial Helm install if absent,
-  runs a Helm smoke test, then verifies the deployment. Reruns repeat the
-  smoke test and leave existing releases alone. The smoke test writes a cache
-  entry for 8.8.8.8 and requires a HIT on the second request.
-- Future Flux reconciliation must use releaseName geoip-api and target and
-  storage namespace geoip. Only one controller should manage the application.
-  The pre-install and pre-upgrade hook runs in database with geoip-db-app.
+- The pre-install and pre-upgrade hook runs in database with geoip-db-app.
   Restrict who can modify the chart or run Jobs there, since those permissions
   provide database owner access. The API has only cache CRUD permissions.
   Helm rollback does not revert SQL. Inspect failed migrations before retrying.

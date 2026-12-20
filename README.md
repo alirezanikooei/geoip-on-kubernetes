@@ -149,4 +149,4 @@ See [CloudNativePG deployment and replication checks](docs/postgres.md).
 
 ## GeoIP deployment
 
-See the [Helm deployment, database bootstrap and verification guide](docs/geoip.md).
+See the [Flux GitOps, Helm deployment, database bootstrap and verification guide](docs/geoip.md).

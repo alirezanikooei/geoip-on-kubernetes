@@ -1,0 +1,17 @@
+apiVersion: kustomize.toolkit.fluxcd.io/v1
+kind: Kustomization
+metadata:
+  name: lab-applications
+  namespace: flux-system
+spec:
+  interval: 5m
+  retryInterval: 1m
+  timeout: 40m
+  sourceRef:
+    kind: GitRepository
+    name: geoip-platform
+  path: ./gitops/clusters/lab
+  wait: true
+  # Removing a file must never implicitly uninstall the database client.
+  prune: false
+  deletionPolicy: Orphan

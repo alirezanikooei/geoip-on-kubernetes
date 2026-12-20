@@ -6,6 +6,8 @@
   vars_files:
     - ../roles/rke2/defaults/main.yml
     - ../../kubernetes/geoip/values.yaml
+  vars:
+    desired: "{{ (lookup('file', playbook_dir ~ '/../../gitops/clusters/lab/release.yaml') | from_yaml).spec['values'] }}"
   tasks:
     - name: Confirm deployment and scrape coverage
       run_once: true
@@ -20,8 +22,8 @@
         - name: Require intended image and replica count
           ansible.builtin.assert:
             that:
-              - current | length == replicas
-              - current | map(attribute='spec.containers.0.image') | unique | list == [image.repository ~ '@' ~ image.digest]
+              - current | length == desired.replicas
+              - current | map(attribute='spec.containers.0.image') | unique | list == [image.repository ~ '@' ~ desired.image.digest]
           vars:
             current: "{{ (pods.stdout | from_json)['items'] | rejectattr('metadata.deletionTimestamp', 'defined') | list }}"
         - name: Check both Prometheus instances against current Pod names

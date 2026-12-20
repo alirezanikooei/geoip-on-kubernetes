@@ -1,0 +1,47 @@
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata: {name: geoip-helm, namespace: geoip}
+rules:
+  - apiGroups: [""]
+    resources: [secrets, services, serviceaccounts, pods]
+    verbs: &manage [get, list, watch, create, update, patch, delete]
+  - apiGroups: [apps]
+    resources: [deployments]
+    verbs: *manage
+  - apiGroups: [apps]
+    resources: [replicasets]
+    verbs: [get, list, watch]
+  - apiGroups: [policy]
+    resources: [poddisruptionbudgets]
+    verbs: *manage
+  - apiGroups: [networking.k8s.io]
+    resources: [networkpolicies]
+    verbs: *manage
+  - apiGroups: [monitoring.coreos.com]
+    resources: [servicemonitors]
+    verbs: *manage
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata: {name: geoip-helm, namespace: geoip}
+roleRef: {apiGroup: rbac.authorization.k8s.io, kind: Role, name: geoip-helm}
+subjects:
+  - {kind: ServiceAccount, name: helm-controller, namespace: flux-system}
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata: {name: geoip-migrations, namespace: database}
+rules:
+  - apiGroups: [batch]
+    resources: [jobs]
+    verbs: [get, list, watch, create, update, patch, delete]
+  - apiGroups: [""]
+    resources: [pods]
+    verbs: [get, list, watch]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata: {name: geoip-migrations, namespace: database}
+roleRef: {apiGroup: rbac.authorization.k8s.io, kind: Role, name: geoip-migrations}
+subjects:
+  - {kind: ServiceAccount, name: helm-controller, namespace: flux-system}

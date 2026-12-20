@@ -20,3 +20,4 @@ __pycache__/
 !.env.example
 *.mmdb
 *.mmdb.gz
+/.cache/flux.yaml

@@ -1,0 +1,33 @@
+apiVersion: helm.toolkit.fluxcd.io/v2
+kind: HelmRelease
+metadata:
+  name: geoip-api
+  namespace: flux-system
+spec:
+  interval: 5m
+  timeout: 20m
+  releaseName: geoip-api
+  targetNamespace: geoip
+  storageNamespace: geoip
+  chart:
+    spec:
+      chart: ./kubernetes/geoip
+      reconcileStrategy: ChartVersion
+      sourceRef:
+        kind: GitRepository
+        name: geoip-platform
+  driftDetection:
+    mode: enabled
+  test:
+    enable: true
+  upgrade:
+    strategy:
+      name: RemediateOnFailure
+    remediation:
+      retries: 1
+      strategy: rollback
+      remediateLastFailure: true
+  values:
+    replicas: 2
+    image:
+      digest: sha256:c8d63be11db9d68ed9631128e8b6ba45d7a037acfa15306a8f32d748a237e8d6

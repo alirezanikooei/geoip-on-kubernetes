@@ -1,0 +1,38 @@
+- name: Verify the deployed revision and Helm test
+  hosts: guests
+  gather_facts: false
+  become: true
+  any_errors_fatal: true
+  vars_files:
+    - ../roles/rke2/defaults/main.yml
+  vars:
+    revision: "main@sha1:{{ lookup('pipe', 'git rev-parse HEAD') }}"
+  tasks:
+    - name: Check GitOps once on a control plane server
+      run_once: true
+      block:
+        - name: Wait for the reviewed Git revision
+          ansible.builtin.command: >-
+            {{ rke2_kubectl }} -n flux-system get gitrepository.source.toolkit.fluxcd.io/geoip-platform -o json
+          register: source
+          changed_when: false
+          until: source.rc == 0 and (source.stdout | from_json).status.artifact.revision | default('') == revision
+          retries: 60
+          delay: 5
+        - name: Wait for reconciliation including release health
+          ansible.builtin.command: >-
+            {{ rke2_kubectl }} -n flux-system get kustomization.kustomize.toolkit.fluxcd.io/lab-applications -o json
+          register: sync
+          changed_when: false
+          until: >-
+            sync.rc == 0 and (sync.stdout | from_json).status.lastAppliedRevision | default('') == revision and
+            (sync.stdout | from_json).status.observedGeneration | default(-1) == (sync.stdout | from_json).metadata.generation
+          retries: 240
+          delay: 10
+        - name: Require healthy controllers and resources
+          ansible.builtin.command: "{{ rke2_kubectl }} -n flux-system wait --timeout=120s --for=condition={{ item }}"
+          changed_when: false
+          loop:
+            - Available deployment/source-controller deployment/kustomize-controller deployment/helm-controller
+            - Ready gitrepository.source.toolkit.fluxcd.io/geoip-platform kustomization.kustomize.toolkit.fluxcd.io/lab-applications helmrelease.helm.toolkit.fluxcd.io/geoip-api
+            - TestSuccess helmrelease.helm.toolkit.fluxcd.io/geoip-api

@@ -125,15 +125,31 @@ geoip-check: check-config
 	test -x "$(GEOIP_HELM)"
 	"$(GEOIP_HELM)" lint --strict kubernetes/geoip
 	"$(GEOIP_HELM)" template geoip-api kubernetes/geoip -n geoip --set externalAPI=true >/dev/null
-	$(K8S) playbooks/geoip.yml --syntax-check
+	$(K8S) playbooks/geoip-bootstrap.yml --syntax-check
 	$(K8S) playbooks/verify-geoip.yml --syntax-check
 
 geoip-bootstrap: geoip-check
 	$(K8S) playbooks/geoip-bootstrap.yml
 
-geoip: geoip-check
-	$(K8S) playbooks/geoip.yml
-	$(MAKE) verify-geoip
+geoip: flux
 
 verify-geoip: check-config
 	$(K8S) playbooks/verify-geoip.yml
+
+.PHONY: flux-check flux verify-flux
+flux-check: geoip-check
+	python3 scripts/render-flux.py
+	python3 scripts/check-flux.py
+	$(K8S) playbooks/flux.yml --syntax-check
+	$(K8S) playbooks/verify-flux.yml --syntax-check
+
+flux: flux-check
+	@test -z "$$(git status --porcelain -- kubernetes gitops ansible scripts Makefile)" || { echo "Commit deployment changes first"; exit 1; }
+	@test "$$(git rev-parse HEAD)" = "$$(git ls-remote https://github.com/alirezanikooei/geoip-on-kubernetes.git refs/heads/main | cut -f1)" || { echo "Local HEAD must match public main"; exit 1; }
+	$(K8S) playbooks/geoip-bootstrap.yml
+	$(K8S) playbooks/flux.yml
+	$(MAKE) verify-flux
+
+verify-flux: check-config
+	$(K8S) playbooks/verify-flux.yml
+	$(MAKE) verify-geoip
