@@ -1,0 +1,128 @@
+name: GeoIP
+on:
+  pull_request:
+    paths: ['app/**', '.github/workflows/geoip.yml']
+  push:
+    branches: [main]
+    tags: ['geoip-v*']
+    paths: ['app/**', '.github/workflows/geoip.yml']
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+defaults:
+  run:
+    working-directory: app
+
+env:
+  POSTGRES_IMAGE: postgres:17-alpine@sha256:b0f9560a2de083e2cc7382e75f808c7381a32852a7ec49117deedb300e552b24
+
+jobs:
+  lint:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - &checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - &go
+        uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: app/go.mod
+          cache-dependency-path: app/go.sum
+      - run: make lint
+      - run: go mod tidy -diff
+
+  unit:
+    name: Go unit tests
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - *checkout
+      - *go
+      - run: make unit
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: unit-coverage
+          path: app/coverage.out
+          if-no-files-found: error
+
+  integration:
+    name: PostgreSQL integration tests
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - *checkout
+      - *go
+      - run: make integration
+
+  go-security:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - *checkout
+      - *go
+      - run: go run golang.org/x/vuln/cmd/govulncheck@v1.11.0 ./...
+
+  build:
+    needs: [lint, unit, integration, go-security]
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - *checkout
+      - *go
+      - name: Build once
+        run: |
+          version="$GITHUB_SHA"
+          if [[ "$GITHUB_REF_TYPE" == tag ]]; then
+            [[ "$GITHUB_REF_NAME" =~ ^geoip-v[0-9]+\.[0-9]+\.[0-9]+$ ]] || exit 1
+            version="${GITHUB_REF_NAME#geoip-v}"
+          fi
+          make image VERSION="$version"
+      - name: Test packaged migrations and cache
+        run: make smoke
+      - name: Scan the tested image
+        uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # v0.36.0
+        with:
+          image-ref: geoip-api:local
+          version: v0.77.0
+          scanners: vuln
+          severity: HIGH,CRITICAL
+          ignore-unfixed: true
+          exit-code: '1'
+      - if: github.event_name == 'push' && github.ref_type == 'tag'
+        run: docker save geoip-api:local -o "$RUNNER_TEMP/geoip.tar"
+      - if: github.event_name == 'push' && github.ref_type == 'tag'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: tested-image
+          path: ${{ runner.temp }}/geoip.tar
+          if-no-files-found: error
+          retention-days: 1
+
+  publish:
+    needs: build
+    if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/geoip-v')
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+      packages: write
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: tested-image
+          path: ${{ runner.temp }}
+      - name: Publish the tested image to GHCR
+        working-directory: .
+        env:
+          TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          docker load -i "$RUNNER_TEMP/geoip.tar"
+          image="ghcr.io/${GITHUB_REPOSITORY_OWNER,,}/geoip-api:${GITHUB_REF_NAME#geoip-v}"
+          docker tag geoip-api:local "$image"
+          echo "$TOKEN" | docker login ghcr.io -u "$GITHUB_ACTOR" --password-stdin
+          docker push "$image"
+          docker inspect --format '{{range .RepoDigests}}{{println .}}{{end}}' "$image" >> "$GITHUB_STEP_SUMMARY"

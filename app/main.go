@@ -108,9 +108,15 @@ func (s *service) routes() http.Handler {
 func run() error {
 	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGTERM, os.Interrupt)
 	defer stop()
-	cfg, err := pgxpool.ParseConfig(os.Getenv("DATABASE_URL"))
-	if err != nil || os.Getenv("DATABASE_URL") == "" {
-		return errors.New("valid DATABASE_URL required")
+	cfg, err := databaseConfig()
+	if err != nil {
+		return err
+	}
+	if len(os.Args) > 1 {
+		if len(os.Args) != 2 || os.Args[1] != "migrate" {
+			return errors.New("usage: geoip [migrate]")
+		}
+		return migrateUp(cfg)
 	}
 	cfg.MaxConns = 8
 	db, err := pgxpool.NewWithConfig(ctx, cfg)

@@ -12,6 +12,8 @@ curl, gzip, sha256sum and a C compiler for the race detector.
 make test
 make integration
 make image
+make smoke
+export RUNTIME_PASSWORD=$(openssl rand -hex 16)
 export PG_PASSWORD=$(openssl rand -hex 16)
 export DBIP_API=true
 docker compose up -d --wait
@@ -28,21 +30,42 @@ gets a 403 from GCR, use `make image-local` instead of `make image`. This uses
 crane via Go to fetch the same pinned runtime through the host network.
 Both targets build a static Linux executable and verify the country file before
 packaging them. The distroless runtime runs as 65532 with a read-only root in
-Compose. The local demo uses a disposable PostgreSQL admin account on an
+Compose. The local demo runs migrations as geoip and serves as geoip_runtime on an
 isolated Compose network. Stopping the database discards its tmpfs data.
 
 `make test` runs vet and race-enabled unit tests. `make integration` starts
-a separate temporary PostgreSQL 17 container, applies the migration and runs
-the full tests with a real MMDB file and a simulated provider. It needs no
+a separate temporary PostgreSQL 17 container, applies the migration twice over verified TLS and runs
+the integration tests with a real MMDB file and a simulated provider. It needs no
 cluster access. The first data download requires internet. Change the release
 URL and uncompressed SHA256 together in the Makefile when refreshing data.
 
 ## Runtime contract
 
-- `DATABASE_URL` is required. Apply [001_cache.sql](migrations/001_cache.sql)
-  with a migration role first. For Kubernetes use verified TLS and a separate
-  login with CONNECT, schema USAGE and SELECT, INSERT, UPDATE, DELETE on the
-  cache table. Keep credentials in a Secret.
+Use either a local Compose `DATABASE_URL` or the PostgreSQL settings below.
+For Kubernetes mount only the public CA certificate and supply the password
+from a Secret in the workload namespace. Restart Pods after rotating an
+environment variable. No Kubernetes API access is required by the app.
+
+```yaml
+env:
+  - {name: PGHOST, value: geoip-db-rw.database.svc.cluster.local}
+  - {name: PGDATABASE, value: geoip}
+  - {name: PGUSER, value: geoip_runtime}
+  - {name: PGSSLMODE, value: verify-full}
+  - {name: PGSSLROOTCERT, value: /etc/postgresql/ca.crt}
+  - name: PGPASSWORD
+    valueFrom:
+      secretKeyRef: {name: geoip-runtime, key: password}
+```
+
+Provision the geoip_runtime login with CONNECT and no schema creation privileges
+before migration. Run the same image once with argument `migrate` as database
+owner geoip, using its own credentials. The [first migration](migrations/000001_create_cache.up.sql)
+grants the API schema usage and cache table CRUD. The API process never runs DDL.
+The migration command applies embedded pending versions with golang-migrate and
+returns success when current. Stop rollout on error. Investigate dirty versions
+before retrying. Never run the destructive down SQL as an automatic rollback.
+
 - `DBIP_API` defaults to false. Enabling it sends the normalized queried IP to
   [DB-IP Free](https://db-ip.com/api/free) on a cache miss. This plan has
   500 requests per day. A timeout (1.5 s), rejected response or API failure
@@ -61,6 +84,20 @@ URL and uncompressed SHA256 together in the Makefile when refreshing data.
   BYPASS responses. Keep /metrics internal. The HTTP histogram exposes
   request counts by status through geoip_http_request_duration_seconds_count.
   Set VERSION at build time for /version.
+
+## Release pipeline
+
+The [workflow](../.github/workflows/geoip.yml) checks app and workflow changes
+on PRs and main pushes. Run `make lint`, `make unit`, and `make integration`
+independently. The integration script creates disposable credentials and a TLS
+certificate. Use `make smoke` after building to exercise the exact image with
+Compose on a random loopback port. The smoke test uses offline lookups.
+
+Push a tag such as `geoip-v0.1.0` on a reviewed main commit to run all checks
+and publish the tested image to `ghcr.io/alirezanikooei/geoip-api:0.1.0`.
+Only the publish job has package write permission. Protect release tags on
+GitHub. Verify package visibility and anonymous pulls before cluster deployment.
+Record the digest from the job summary. This workflow does not modify Kubernetes.
 
 ## Attribution
 

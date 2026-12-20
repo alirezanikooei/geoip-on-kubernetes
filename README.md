@@ -3,7 +3,7 @@
 This repository provisions a three-node RKE2 cluster on KVM for an IP-to-country API.
 The infrastructure includes Keepalived, Calico, OpenEBS LocalPV, CloudNativePG,
 Prometheus, Thanos Query, Grafana and [Alertmanager](docs/alerting.md).
-See the [Go API and local Docker quickstart](app/README.md). The release pipeline is planned.
+See the [Go API and local Docker quickstart](app/README.md). The [GeoIP workflow](.github/workflows/geoip.yml) checks changes and publishes tagged images to GHCR.
 
 The example lab runs on a single hypervisor. Replicas tolerate some VM failures,
 but the physical host and storage remain shared failure domains. Review the

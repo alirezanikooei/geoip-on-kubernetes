@@ -12,9 +12,18 @@ data:
 		echo "$(DB_SHA)  $$tmp" | sha256sum -c -; mv "$$tmp" country.mmdb; \
 	fi
 
-test:
-	go vet ./...
-	go test -race ./...
+.PHONY: lint unit smoke
+test: lint unit
+
+lint:
+	test -z "$$(gofmt -l .)"
+	go vet -tags=integration ./...
+
+unit:
+	go test -race -count=1 -coverprofile=coverage.out ./...
+
+smoke:
+	IMAGE="$(IMAGE)" sh smoke.sh
 
 integration: data
 	sh integration.sh
