@@ -1,0 +1,30 @@
+name: geoip-local
+services:
+  db:
+    image: ${POSTGRES_IMAGE:-docker.arvancloud.ir/library/postgres:17-alpine}
+    environment:
+      POSTGRES_PASSWORD: ${PG_PASSWORD:?export PG_PASSWORD using openssl rand -hex 16}
+      POSTGRES_DB: geoip
+    volumes:
+      - ./migrations/001_cache.sql:/docker-entrypoint-initdb.d/001_cache.sql:ro
+    tmpfs:
+      - /var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD", "pg_isready", "-h", "127.0.0.1", "-U", "postgres", "-d", "geoip"]
+      interval: 2s
+      timeout: 2s
+      retries: 20
+  api:
+    image: geoip-api:local
+    pull_policy: never
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: [no-new-privileges:true]
+    depends_on:
+      db:
+        condition: service_healthy
+    environment:
+      DATABASE_URL: postgres://postgres:${PG_PASSWORD}@db:5432/geoip?sslmode=disable
+      DBIP_API: "${DBIP_API:-false}"
+    ports:
+      - "127.0.0.1:8080:8080"
