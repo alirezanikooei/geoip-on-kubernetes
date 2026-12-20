@@ -7,6 +7,7 @@
     - ../roles/rke2/defaults/main.yml
   vars:
     manifests: "{{ playbook_dir }}/../../kubernetes/postgres"
+    operator_chart: "{{ lookup('template', manifests ~ '/operator.yaml.j2') | from_yaml }}"
     postgres_image_prefix: "{{ lookup('env', 'CNPG_IMAGE_PREFIX', default='ghcr.io/cloudnative-pg') }}"
   tasks:
     - name: Manage cluster resources from one server
@@ -19,16 +20,26 @@
           ansible.builtin.command: "{{ rke2_kubectl }} -n kube-system get job helm-install-cnpg --ignore-not-found -o jsonpath={.metadata.uid}"
           register: previous
           changed_when: false
+        - name: Read current operator chart before deciding whether to upgrade
+          ansible.builtin.command: "{{ rke2_kubectl }} -n kube-system get helmchart cnpg --ignore-not-found -o json"
+          register: current_chart
+          changed_when: false
+        - name: Compare release inputs independently of kubectl metadata changes
+          ansible.builtin.set_fact:
+            chart_changed: >-
+              {{ not current_chart.stdout or
+                 (current_chart.stdout | from_json).spec != operator_chart.spec }}
         - name: Submit the operator chart
+          when: chart_changed
           ansible.builtin.command:
             cmd: "{{ rke2_kubectl }} apply -f -"
-            stdin: "{{ lookup('template', manifests ~ '/operator.yaml.j2') }}"
+            stdin: "{{ operator_chart | to_json }}"
           register: release
           changed_when: "'unchanged' not in release.stdout"
         - name: Wait for the current Helm job
           ansible.builtin.command: "{{ rke2_kubectl }} -n kube-system get job helm-install-cnpg -o jsonpath={.metadata.uid}"
           register: job
-          until: job.rc == 0 and (not release.changed or job.stdout != previous.stdout)
+          until: job.rc == 0 and (not chart_changed or job.stdout != previous.stdout)
           retries: 30
           delay: 4
           changed_when: false
