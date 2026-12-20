@@ -16,8 +16,9 @@
             cluster.rc == 0 and
             ((cluster.stdout | from_json).status.readyInstances | default(0)) == 3 and
             (cluster.stdout | from_json).status.currentPrimary is defined
-          retries: 120
-          delay: 5
+          # First boot may pull the larger database image on each VM in sequence.
+          retries: "{{ postgres_ready_retries | default(360) | int }}"
+          delay: 10
           changed_when: false
         - name: Read placement and storage
           ansible.builtin.command: "{{ rke2_kubectl }} -n database get {{ item }} -l cnpg.io/cluster=geoip-db -o json"

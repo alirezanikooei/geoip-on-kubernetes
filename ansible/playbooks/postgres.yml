@@ -37,7 +37,7 @@
           loop:
             - -n kube-system wait --for=condition=complete job/helm-install-cnpg --timeout=11m
             - wait --for=condition=Established crd/clusters.postgresql.cnpg.io --timeout=60s
-            - -n cnpg-system rollout status deployment/cnpg-cloudnative-pg --timeout=300s
+            - -n cnpg-system rollout status deployment/cnpg-cloudnative-pg --timeout=10m
           changed_when: false
         - name: Reconcile namespace, database and monitoring
           ansible.builtin.command:

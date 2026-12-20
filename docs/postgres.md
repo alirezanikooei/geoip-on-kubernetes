@@ -51,3 +51,10 @@ capacity and replica recovery. All VMs share one physical host and NVMe.
 Retain protects released PVs only while the underlying storage survives.
 Destroying guest disks can lose the entire database. Off-host backups, WAL
 archiving and a tested restore are still needed before storing durable data.
+
+The operator rollout wait is 10 minutes. Database readiness allows 360 retries
+at 10-second intervals (about an hour plus command time) for cold image pulls.
+Both checks return as soon as ready. For a shorter verification after bootstrap,
+run the verification playbook with Ansible extra variable postgres_ready_retries.
+If a wait expires, inspect events in cnpg-system and database. Kubernetes keeps
+reconciling after Ansible exits. Rerun make postgres to resume installation.
