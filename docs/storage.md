@@ -7,7 +7,7 @@ The guest OS, container images and etcd remain on the root disk.
 
 ## Deployment
 
-For a fresh build, follow the [provisioning guide](../README.md).
+For a fresh build, follow the [provisioning guide](provisioning.md).
 Ansible creates root and data LVs during `make bootstrap`. Terraform
 attaches both disks and the seed ISO in the domain definition during
 `make provision`. Never attach disks manually. For existing control planes,

@@ -1,156 +1,97 @@
 # GeoIP on Kubernetes
 
-This repository provisions a three-node RKE2 cluster on KVM for an IP-to-country API.
-The infrastructure includes Keepalived, Calico, OpenEBS LocalPV, CloudNativePG,
-Prometheus, Thanos Query, Grafana and [Alertmanager](docs/alerting.md).
-See the [Go API and local Docker quickstart](app/README.md). The [GeoIP workflow](.github/workflows/geoip.yml) checks changes and publishes tagged images to GHCR.
+A Go API maps a public IPv4 or IPv6 address to a country and caches the result in PostgreSQL. The repository contains the application, the automation that builds a three-node Kubernetes cluster, and the GitOps configuration that deploys each approved release.
 
-The example lab runs on a single hypervisor. Replicas tolerate some VM failures,
-but the physical host and storage remain shared failure domains. Review the
-lab settings before provisioning disks or starting VMs.
+[Local demo](#run-the-api-locally) · [Architecture](docs/architecture.md) · [Requirement mapping](#requirement-mapping) · [Deployment](#deployment-order) · [Verification](docs/verification.md)
 
-## Review the environment
+## Run the API locally
 
-Use Terraform 1.7+ (1.x), Python 3, Make, ansible-core and OpenSSH.
-The lab uses [one shared configuration](terraform/environments/lab/environment.json).
-Terraform and Ansible use its hypervisor alias. Verify that alias and host key
-in OpenSSH. The SSH-configured account needs system libvirt access. Ansible
-uses the configured management user with privilege escalation. Supply private
-credentials separately. The former TF_VAR_libvirt_uri override is retired.
-
-Run from the repository root. These checks do not provision resources.
+The shortest path to a working example uses Docker Compose. It runs migrations, starts PostgreSQL with temporary storage and exercises the packaged API. No Kubernetes cluster or provider key is needed. See the [application guide](app/README.md) for Go, Docker and download prerequisites.
 
 ```bash
-make check-config
-make init
-terraform -chdir=terraform/environments/lab test
-make bootstrap-check
+cd app
+make image
+make smoke
 ```
 
-The tests use a mock provider. Review and commit the provider lock file.
-See [environment isolation and deployment constraints](terraform/environments/README.md)
-before targeting a second host.
+The smoke test checks that the first lookup returns `MISS`, the next returns `HIT`, and the country code is `US`. It also checks the metrics endpoint and removes the temporary stack. To keep the service running, follow the [interactive demo](app/README.md#run-locally).
 
-## Terraform workflow
+### Example request
 
-Run these commands from `terraform/environments/lab`. Make targets run from the repository root.
+```http
+GET /v1/geoip?ip=8.8.8.8 HTTP/1.1
+Host: geoip.lab.test
+```
 
-| Command | When to use it | Effect |
+```json
+{
+  "ip": "8.8.8.8",
+  "country_code": "US",
+  "country": "United States",
+  "attribution": "IP Geolocation by DB-IP https://db-ip.com/"
+}
+```
+
+The response header `X-Cache` distinguishes a cached result (`HIT`), a fresh lookup stored in PostgreSQL (`MISS`) and a lookup served despite a cache failure (`BYPASS`). A successful HTTP response can therefore coincide with a database incident. A dedicated alert tracks sustained bypasses.
+
+## Request path
+
+```mermaid
+flowchart TD
+    Client["LAN client"] -->|HTTPS 443| VIP["MetalLB · 192.168.1.210"]
+    VIP --> Gateway["Traefik · 2 replicas"]
+    Issuer["cert-manager · private CA"] -.->|TLS certificate| Gateway
+    Gateway -->|GET /v1/geoip| Service["GeoIP Service"]
+    Service --> API["Go API · 2 replicas"]
+    API -->|Verified TLS| DB["CloudNativePG writer · 1 primary + 2 standbys"]
+    API -->|Cache miss or read failure| MMDB["Local DB-IP Lite database"]
+    API -.->|Optional on cache miss| Provider["DB-IP HTTP API"]
+```
+
+The deployed default uses the local country database. External lookups are opt-in. The gateway exposes only the lookup route over HTTPS. Metrics, health checks and administration stay internal. The hostname is private to the lab. See [HTTPS access](docs/edge.md) for a request using the lab CA without changing DNS.
+
+## Requirement mapping
+
+The implementation follows the core requirements and **Option 1** of the SRE challenge. The alternative logging stack is outside this scope. All paths below are in this repository. Run Make targets from the repository root unless indicated.
+
+| Requirement | Implementation | Evidence or check |
 |---|---|---|
-| `terraform init` | First checkout or after changing backend, provider requirements or module sources | Initializes state storage and installs dependencies. With no backend block, state defaults to local storage. |
-| `terraform fmt -check` | After editing | Reports formatting differences. Run `terraform fmt` to fix them. |
-| `terraform validate` | After editing | Checks configuration against provider schemas. Connectivity is checked separately. |
-| `terraform plan` | Before changing infrastructure | Reads current data, refreshes managed resources by default and previews changes. |
-| `terraform plan -out=review.tfplan` | When preparing an approved change | Saves the proposed actions. Keep this potentially sensitive file out of Git. |
-| `terraform show review.tfplan` | Before applying a saved plan | Displays the saved actions for review. |
-| `terraform apply review.tfplan` | Only after reviewing and approving that plan | Executes the saved plan without a second approval prompt and records state. |
-| `terraform output` | After applying | Reads root outputs from state. |
+| Provision virtual machines with Terraform | [libvirt module](terraform/modules/libvirt/main.tf) and [lab inputs](terraform/environments/lab/environment.json) | [Mock tests](terraform/environments/lab/tests/cluster.tftest.hcl), `make verify` |
+| Build a three-node cluster with Ansible | [RKE2 playbook](ansible/playbooks/kubernetes.yml), embedded etcd, Calico and Keepalived | `make verify-kubernetes` |
+| Monitor Kubernetes and create Grafana dashboards | [Prometheus stack](kubernetes/monitoring/values.yaml), Thanos Query, [storage](kubernetes/monitoring/dashboard.yaml) and [API](kubernetes/monitoring/geoip.json) dashboards | `make verify-monitoring` and [Grafana access](docs/monitoring.md#access-and-troubleshooting) |
+| Alert on service and platform failures | [Rules and thresholds](docs/alerting.md), [email routing](kubernetes/alerting/alertmanager.yaml.j2) | `make test-rules`, `make test-alerting` |
+| Run a PostgreSQL cluster on Kubernetes | [CloudNativePG cluster](kubernetes/postgres/cluster.yaml.j2) with three local volumes and synchronous replication | `make verify-postgres` checks placement, replication and scraping |
+| Accept an IP and return its country in Go | [HTTP handler](app/main.go) and [lookup logic](app/lookup.go) | `make -C app test` |
+| Store and reuse results in PostgreSQL | [Cache schema](app/migrations/000001_create_cache.up.sql) and [database access](app/database.go) | `make -C app integration` and [cache demonstration](docs/verification.md#request-and-cache) |
+| Automate application deployment with CI/CD | [GitHub Actions](.github/workflows/geoip.yml), [Helm chart](kubernetes/geoip) and [Flux release](gitops/clusters/lab/release.yaml) | `make verify-flux` checks the Git revision, Helm test and running image |
+| Include custom application metrics in monitoring | [ServiceMonitor](kubernetes/geoip/templates/service.yaml), latency histogram, cache, source and failure counters | `make verify-geoip` checks both Prometheus instances |
+| Automate and document the project in one repository | [Make targets](Makefile), [Ansible playbooks](ansible/playbooks), [infrastructure](terraform) and [GitOps manifests](gitops) | [Deployment order](#deployment-order) and [verification guide](docs/verification.md) |
 
-The dependency lock file records provider versions and checksums. State locking
-is a separate backend feature that coordinates concurrent writers.
+## Deployment order
 
-## Inspect lab storage and networks
+The lab runs on one Linux KVM host. Each Debian 13 VM has 3 vCPUs, 8 GiB RAM, a 60 GiB root volume and a 30 GiB data volume. Reserve three guest addresses and two VIPs on the bridged LAN. Review [environment isolation](terraform/environments/README.md) and [cluster settings](terraform/environments/lab/cluster.yml) before using another host.
 
-From the repository root, run `./scripts/inspect-libvirt.sh qemu+ssh://my-hypervisor/system`
-with a recent virsh client. The script uses a read-only libvirt connection.
-The virsh SSH transport uses a different scheme from the Terraform provider.
-Check pool paths and free space before selecting a disk location. Pools can
-share one underlying filesystem, so avoid adding their capacities together.
+**Review the storage plan first.** Guest preparation writes a disk image directly to dedicated logical volumes. Use a fresh Terraform state for a new environment. The following table is an ordered guide with review points, not an unattended installation script.
 
-## Bootstrap root and data disks
+| Stage | Actions in order | Guide |
+|---|---|---|
+| 1. Prepare disks and guests | `make bootstrap-check`, `make bootstrap`, `make guest-check`, `make guests` | [KVM and cloud-init](docs/provisioning.md) |
+| 2. Create and verify VMs | `make plan`, inspect `terraform -chdir=terraform/environments/lab show review.tfplan`, then `make provision` and `make verify` | [Plan and apply](docs/provisioning.md#terraform-workflow) |
+| 3. Bootstrap Kubernetes | `make kubernetes-check`, `make kubernetes`, `make verify-kubernetes` | [RKE2 and networking](docs/kubernetes.md) |
+| 4. Install persistent storage | `make storage`, `make verify-storage` | [OpenEBS LVM](docs/storage.md) |
+| 5. Deploy monitoring | `make monitoring`, `make verify-monitoring` | [Prometheus and Grafana](docs/monitoring.md) |
+| 6. Configure notifications | `make test-alerting`, then optionally supply SMTP credentials and run `make alerting` | [Alertmanager](docs/alerting.md) |
+| 7. Deploy PostgreSQL | `make postgres` includes verification | [CloudNativePG](docs/postgres.md) |
+| 8. Deploy the application | `make flux` prepares credentials, installs Flux and verifies the Helm release | [GitOps and release approval](docs/geoip.md) |
+| 9. Enable LAN HTTPS | `make edge` installs the gateway and tests it from the hypervisor | [MetalLB, Traefik and TLS](docs/edge.md) |
 
-The lab inventory uses the SSH alias `bazinga`, root, and the existing logical
-libvirt pool `pool-2` backed by `fast-vg`. Adapt these in
-`terraform/environments/lab/environment.json`. Verify the SSH host key first.
-The controller needs Make and ansible-core. The host needs Python 3, LVM2,
-an active logical pool and system libvirt with virsh.
+For a fork, review the [repository URL](kubernetes/flux/source.yaml), the public-main check in the [Makefile](Makefile), the [image repository](kubernetes/geoip/values.yaml) and the [pinned digest](gitops/clusters/lab/release.yaml) together. The example uses a public source and anonymously readable GHCR image. Keep the workstation checkout synchronized with the branch Flux watches.
 
-From the repository root run `make bootstrap-check` for read-only checks.
-Review the missing disks before running `make bootstrap`. This reserves three
-60 GiB root LVs and three 30 GiB data LVs (270 GiB total), refreshes the pool and verifies each path.
-The shared lab configuration in `terraform/environments/lab/environment.json` maps each
-VM name directly to its own block device, e.g. /dev/fast-vg/sre-node-01.
+## Operating boundaries
 
-Ansible owns these disks. Terraform attaches them as raw block devices.
-No host filesystem or shared mount is needed. The root disks start blank and
-require a guest image before boot. Keep them across VM replacement. The role
-does not resize, format or delete disks. Reserve the sre_managed tag for
-these root volumes and sre_data for data volumes. Repeat `make bootstrap` to verify convergence (changed=0).
+- All three VMs share one physical host, power supply and storage device. Replication protects against some guest failures. A host failure can take down the entire lab.
+- Local volumes stay on their original nodes. PostgreSQL still needs off-host backups, WAL archiving and a tested restore procedure before storing durable production data.
+- Grafana uses one SQLite-backed replica. Prometheus stores metrics locally, with no long-term object store. Terraform state is local to the provisioning workstation.
+- The API is intended for a trusted LAN. Treat cached IP addresses as sensitive data. Limit access to the private CA, database credentials and deployment branches.
 
-## Provision Debian guests
-
-Review `terraform/environments/lab/environment.json` before populating disks. Confirm the
-bridge, gateway, DNS and IP reservations on the LAN. Keep the three IPs outside
-the dynamic DHCP range.
-
-The controller needs an SSH agent or key for the guests. The default public
-key is `~/.ssh/id_ed25519.pub`. Override `GUEST_PUBLIC_KEY` with a public key
-file path. The host needs qemu-img, xorriso, HTTPS access through
-Python, and a mounted image cache (lab default /downloads).
-
-1. Run `make bootstrap` once for the dedicated disks.
-2. Run `make guest-check` to validate host tools, render guest YAML and check
-   pending LVs for signatures and open devices. Check mode skips writes.
-3. Run `make guests` to download the dated Debian 13 generic QCOW2, verify
-   SHA-512, build NoCloud seed ISOs and convert the image **directly onto each
-   pending LV**. Use only dedicated empty disks. Signature checks cannot
-   detect all data. Keep other writers off these devices. Successful imports
-   receive the sre_debian13 tag. If an import is interrupted, inspect the LV
-   before recovery. Never clear signatures just to bypass a failed check.
-4. Run `make plan` to initialize, validate and save review.tfplan. Review the
-   domain names, device paths, MAC addresses and resource sizes. Expect three
-   creations for an empty state. A saved plan is sensitive and machine-local.
-5. Run `make provision` to check image tags and seed presence and apply the
-   saved plan **without another prompt**. Keep the local state private and
-   backed up. Use one controller until migration to a locking shared backend.
-6. Verify guest SSH host keys against the trusted console before connecting.
-   For an isolated trusted lab, an explicit trust-on-first-use option is
-   `ANSIBLE_SSH_COMMON_ARGS='-o StrictHostKeyChecking=accept-new' make verify`.
-   Otherwise populate known_hosts with verified keys and run `make verify`.
-   The inventory script reads Terraform outputs. Verification waits for SSH
-   and cloud-init, checks hostname and sudo, and reports root capacity.
-7. Run `make plan` again to check convergence. Investigate unexpected changes.
-
-The seed sets a key-only debian user, static network and root disk growth on
-first boot. Treat initialized guest identity and network settings as fixed.
-Changing the JSON or key does not reconfigure a previously seeded guest.
-Terraform manages domain definitions only. Removing a VM leaves the LV and
-seed intact. All guests share one physical failure domain.
-
-## Kubernetes
-
-Review the [RKE2 deployment and recovery notes](docs/kubernetes.md) and
-[environment settings](terraform/environments/lab/cluster.yml). Reserve the
-VIP outside DHCP, then run these targets in order from the repository root.
-
-```bash
-make kubernetes-check
-make kubernetes
-make verify-kubernetes
-```
-
-For rebuilds, run `make cache-rke2` before retiring the guests and select
-`make kubernetes RKE2_SOURCE=local` on fresh guests. Use `make root-kubectl`
-to configure an existing cluster for node-local administration.
-See the [cache and access instructions](docs/kubernetes.md#reuse-the-rke2-archives).
-
-## Persistent storage
-
-See [OpenEBS LVM deployment and verification](docs/storage.md) for running clusters
-and fresh builds. Terraform owns all VM disk attachments.
-
-## Monitoring
-
-See [RKE2 monitoring deployment and verification](docs/monitoring.md).
-
-## PostgreSQL
-
-See [CloudNativePG deployment and replication checks](docs/postgres.md).
-
-## GeoIP deployment
-
-See the [Flux GitOps, Helm deployment, database bootstrap and verification guide](docs/geoip.md).
-
-## HTTPS gateway
-
-See [LAN access, private TLS, and verification](docs/edge.md) after deploying Flux.
+See [architecture and failure behavior](docs/architecture.md) for the reasoning behind these choices. Country data is provided by [DB-IP](https://db-ip.com/). See [dataset licensing and attribution](app/README.md#attribution).

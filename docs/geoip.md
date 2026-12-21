@@ -7,7 +7,7 @@ kubeconfig stays on the control plane.
 
 ```sh
 make flux-check
-git push origin main
+git status --short --branch
 make flux
 make verify-flux
 ```
@@ -23,12 +23,13 @@ and can be repeated independently from an up-to-date main checkout.
 ## Delivery
 
 The source controller polls public main every minute without a Git token.
-The kustomize controller reconciles only gitops/clusters/lab. The Helm
+The kustomize controller reconciles `gitops/clusters/lab` and, after gateway
+bootstrap, `gitops/edge/lab`. The Helm
 controller manages geoip-api in geoip, using the existing release history
 in that namespace. Expect an upgrade on adoption, including migration and
 a Helm test that checks a second lookup for 8.8.8.8 is a cache HIT.
 On a fresh cluster Flux installs the release. Failed upgrades have one
-retry with rollback. Drift correction is enabled. Pruning is disabled so
+retry with rollback. Drift correction is enabled. Application pruning is disabled so
 removing the release file does not uninstall it. Do not delete the live
 HelmRelease, which can trigger uninstall.
 
@@ -49,7 +50,7 @@ or reconciliation access.
 To troubleshoot on a server as root, inspect the first unhealthy resource.
 
 ```sh
-kubectl -n flux-system get deployments,gitrepositories,kustomizations,helmcharts,helmreleases
+kubectl -n flux-system get deployments,gitrepositories,kustomizations,helmcharts.source.toolkit.fluxcd.io,helmreleases
 kubectl -n flux-system describe helmrelease geoip-api
 kubectl -n flux-system get events --sort-by=.metadata.creationTimestamp
 ```
@@ -71,7 +72,8 @@ kubectl -n flux-system get events --sort-by=.metadata.creationTimestamp
 - The chart defaults to local DB-IP Lite. Enabling externalAPI sends uncached
   IPs to DB-IP and permits outbound TCP 443 to public IPv4 addresses. Standard
   NetworkPolicy cannot restrict this to a DNS name. The Service is internal.
-  Only Prometheus and labeled smoke clients are allowed ingress by the policy.
+  The chart permits Prometheus and smoke clients. The optional edge overlay
+  adds access from the Traefik pods for the HTTPS route.
   Keep access to the geoip namespace restricted.
 
 ## Verification

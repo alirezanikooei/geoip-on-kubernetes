@@ -1,0 +1,103 @@
+# Verification guide
+
+[Requirements](../README.md#requirement-mapping) · [Architecture](architecture.md) · [Deployment](../README.md#deployment-order)
+
+## What was observed
+
+These results describe the example lab at the time of verification. Current status can change independently of this document.
+
+| Area | Observed result | Evidence |
+|---|---|---|
+| Application release | The v0.1.2 image passed the Go, PostgreSQL, smoke and scan jobs and was published. The promotion job pushed the digest branch, then GitHub denied permission to open a PR. | [Tagged workflow run](https://github.com/alirezanikooei/geoip-on-kubernetes/actions/runs/50740877758) |
+| Deployment | [PR #1](https://github.com/alirezanikooei/geoip-on-kubernetes/pull/1) was opened manually from the generated branch. After merge, Flux applied the digest, both pods ran the published image, and Helm revision 3 passed its cache test. | [Merged change](https://github.com/alirezanikooei/geoip-on-kubernetes/pull/1/files) and `make verify-flux` |
+| Database | Three instances were ready. The writer had two streaming replication candidates and one required synchronous acknowledgement. | [Replication checks](postgres.md#inspection) |
+| Monitoring | Both Prometheus replicas scraped both API pods. Grafana reported the 12-panel dashboard as provisioned. The three GeoIP alerts were healthy and inactive. | [Dashboard and rule verification](monitoring.md#geoip-api) |
+| LAN access | The hypervisor verified the certificate chain and hostname over TLS 1.3. Repeated lookups returned HTTP 200 and `HIT`. Requests to `/metrics`, `/readyz` and `/version` returned 404. | [External verification playbook](../ansible/playbooks/verify-edge.yml) |
+
+The GitHub permission was subsequently enabled. A future tagged release must confirm automatic PR creation end to end. The [local promotion test](../.github/scripts/test-promote.sh) exercises branch creation and retry behavior with a simulated GitHub client. It cannot verify repository permissions.
+
+## Checks without a cluster
+
+Start at the repository root. See the [app prerequisites](../app/README.md#run-locally). Terraform initialization downloads the provider. The Terraform tests use a mock provider. Rule tests require Helm 3, promtool and PyYAML.
+
+```bash
+make check-config
+make init
+terraform -chdir=terraform/environments/lab test
+make -C app test
+make -C app integration
+bash .github/scripts/test-promote.sh
+make test-rules
+```
+
+The integration test starts a disposable PostgreSQL container with TLS and applies migrations twice. It downloads the pinned country database if necessary. The rule tests evaluate synthetic time series, including recovery and low-traffic cases, without sending email.
+
+## Checks against an existing deployment
+
+Use the provisioning checkout with Terraform state, current main and verified SSH access. The Ansible inventory comes from Terraform outputs. For a jump host, set the guest-only SSH options described in [monitoring](monitoring.md#installation).
+
+```bash
+make verify
+make verify-kubernetes
+make verify-postgres
+make verify-monitoring
+make verify-flux
+make verify-edge
+```
+
+The Flux check includes `make verify-geoip`. It waits for the local Git revision, checks the Helm test, compares the pod image and replica count to the release, and checks both Prometheus instances. The edge check also saves the public CA locally and issues an application request that can populate the cache.
+
+Run the following separately when their side effects are appropriate.
+
+| Command | Effect |
+|---|---|
+| `make verify-storage` | Creates temporary claims and pods to test writes and remounts on each node. |
+| `make test-alerting` | Creates a temporary receiver and synthetic rule. Waits for firing and resolved webhooks, then attempts cleanup. |
+| `make test-alerting-email` | Sends real test messages through the configured SMTP route. Check the recipient inbox. |
+
+## Request and cache
+
+From a workstation with LAN access and the exported public CA, run the same request twice. The explicit address preserves hostname verification without a DNS record.
+
+```bash
+for attempt in 1 2; do
+  curl -fsSi --noproxy '*' --cacert .cache/edge/lab-ca.crt \
+    --resolve geoip.lab.test:443:192.168.1.210 \
+    'https://geoip.lab.test/v1/geoip?ip=8.8.8.8'
+done
+```
+
+The first response can already be a hit because the Helm test uses this address. The second should report `X-Cache: HIT`. To observe a deterministic cold cache, use the [isolated smoke test](../README.md#run-the-api-locally). Avoid deleting rows in the deployed database.
+
+To issue the request from the hypervisor instead, run this from the checkout. The public CA is streamed over SSH.
+
+```bash
+ssh bazinga "curl -fsSi --noproxy '*' --cacert /dev/stdin \
+  --resolve geoip.lab.test:443:192.168.1.210 \
+  'https://geoip.lab.test/v1/geoip?ip=8.8.8.8'" < .cache/edge/lab-ca.crt
+```
+
+On an RKE2 server as root, inspect only the demonstration address and the replication state.
+
+```bash
+primary=$(kubectl -n database get clusters.postgresql.cnpg.io geoip-db -o jsonpath='{.status.currentPrimary}')
+kubectl -n database exec "$primary" -c postgres -- psql -d geoip \
+  -c "SELECT ip, country_code, expires_at FROM public.geoip_cache WHERE ip = '8.8.8.8';" \
+  -c 'SELECT application_name, state, sync_state FROM pg_stat_replication;'
+```
+
+## Inspect delivery and networking
+
+Run on a server with node-local kubectl access. Check for the same Git revision on both Kustomizations, a successful Helm test, two ready API pods and a programmed Gateway.
+
+```bash
+kubectl get nodes
+kubectl -n flux-system get gitrepositories,kustomizations,helmreleases
+kubectl -n geoip get pods,httproutes -o wide
+kubectl -n edge-system get services,gateways,certificates
+kubectl -n database get clusters.postgresql.cnpg.io,pvc
+```
+
+For traffic charts, generate requests using the [dashboard example](monitoring.md#geoip-api) and allow at least two scrape intervals. A quiet lab can have empty error, latency or provider panels. Do not induce a production fault to populate a panel.
+
+None of these checks proves recovery after loss of the physical host, a PostgreSQL failover under write load or a restore from off-site backup. Plan those drills separately and measure recovery time and data loss.

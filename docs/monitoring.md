@@ -100,7 +100,7 @@ kubectl -n monitoring get prometheusrules,servicemonitors
 
 Each Prometheus uses a separate 10 GiB local PVC with seven days or
 8 GB retention. Each of three Alertmanagers uses 1 GiB. Grafana remains
-a single SQLite instance with 1 GiB until shared PostgreSQL is available.
+a single SQLite instance with 1 GiB. It does not use the application database.
 The six claims total 24 GiB. Retain preserves released volumes.
 No object storage or historical backfill is configured. A failed node's
 disk stays local. Earlier samples unique to that disk become unavailable.

@@ -13,6 +13,7 @@ repository root and select a fresh directory name.
 mkdir terraform/environments/staging
 cp terraform/environments/lab/*.tf terraform/environments/staging/
 cp terraform/environments/lab/environment.json terraform/environments/staging/
+cp terraform/environments/lab/cluster.yml terraform/environments/staging/
 cp terraform/environments/lab/.terraform.lock.hcl terraform/environments/staging/
 export SRE_ENV=staging
 ```
