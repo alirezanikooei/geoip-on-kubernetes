@@ -2,7 +2,7 @@
 
 A Go API maps a public IPv4 or IPv6 address to a country and caches the result in PostgreSQL. The repository contains the application, the automation that builds a three-node Kubernetes cluster, and the GitOps configuration that deploys each approved release.
 
-[Local demo](#run-the-api-locally) · [Architecture](docs/architecture.md) · [Requirement mapping](#requirement-mapping) · [Deployment](#deployment-order) · [Verification](docs/verification.md) · [Screenshots](docs/verification.md#lab-screenshots)
+[Local demo](#run-the-api-locally) · [Container image](https://github.com/alirezanikooei/geoip-on-kubernetes/pkgs/container/geoip-api) · [Architecture](docs/architecture.md) · [Requirement mapping](#requirement-mapping) · [Deployment](#deployment-order) · [Verification](docs/verification.md) · [Screenshots](docs/verification.md#lab-screenshots)
 
 ## Run the API locally
 
