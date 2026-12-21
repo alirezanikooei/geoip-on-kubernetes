@@ -30,4 +30,4 @@ spec:
   values:
     replicas: 2
     image:
-      digest: sha256:294704efb1df3eca114505ed48005127fbbd7ac91784aec012441064aa067105
+      digest: sha256:6082cb4addf6915d0edd1e88972b5430c41d28c39bc2aa04c2db205ab91eccea
