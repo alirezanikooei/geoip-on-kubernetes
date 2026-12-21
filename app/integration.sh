@@ -10,7 +10,7 @@ openssl req -x509 -newkey rsa:2048 -nodes -days 1 -subj /CN=localhost \
     -addext 'subjectAltName=IP:127.0.0.1' -keyout "$tmp/server.key" -out "$tmp/server.crt" 2>"$tmp/openssl.log"
 db=$(docker run --rm -d -e POSTGRES_PASSWORD="$owner" -e RUNTIME_PASSWORD="$runtime" \
     -e POSTGRES_DB=geoip -p 127.0.0.1::5432 \
-    "${POSTGRES_IMAGE:-docker.arvancloud.ir/library/postgres:17-alpine}")
+    "${POSTGRES_IMAGE:-postgres:17-alpine}")
 PGPORT=$(docker port "$db" 5432/tcp | cut -d: -f2)
 for i in $(seq 1 60); do
     if docker exec "$db" pg_isready -h 127.0.0.1 -U postgres -d geoip >/dev/null; then break; fi

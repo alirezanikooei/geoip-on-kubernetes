@@ -1,3 +1,22 @@
+- name: Check for an existing RKE2 registry configuration
+  ansible.builtin.stat:
+    path: /etc/rancher/rke2/registries.yaml
+  register: registry_config
+
+- name: Preserve the deployed mirror when no replacement was requested
+  ansible.builtin.slurp:
+    src: /etc/rancher/rke2/registries.yaml
+  register: existing_registry
+  when: registry_config.stat.exists and not lookup('env', 'DOCKER_MIRROR')
+  no_log: true
+
+- name: Select the explicit mirror, existing endpoint or upstream registry
+  ansible.builtin.set_fact:
+    docker_mirror: >-
+      {{ lookup('env', 'DOCKER_MIRROR') or
+         ((existing_registry.content | b64decode | from_yaml).mirrors['docker.io'].endpoint[0]
+          if existing_registry.content is defined else 'https://registry-1.docker.io') }}
+
 - name: Check platform, management address, and capacity
   ansible.builtin.assert:
     that:

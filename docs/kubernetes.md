@@ -56,10 +56,15 @@ The [official offline archives](https://docs.rke2.io/install/airgap) supply
 RKE2 core and Calico images directly to bundled containerd. The version and
 SHA-256 pins are in ansible/roles/rke2/defaults/main.yml. Calico uses the
 bundled VXLAN defaults with BGP disabled. Verify the resulting pool after
-installation. Ingress is disabled pending a separate deployment decision.
+installation. The bundled ingress controller is disabled. A separate
+[Gateway API deployment](edge.md) provides application HTTPS.
 
-For subsequent docker.io pulls, /etc/rancher/rke2/registries.yaml configures
-the ArvanCloud HTTPS mirror. The default upstream fallback is disabled for
+For subsequent docker.io pulls, set `DOCKER_MIRROR` to the HTTPS origin of a
+trusted registry mirror before running the Kubernetes targets if needed.
+Without an override the role retains the existing endpoint on each server
+and uses `https://registry-1.docker.io` on new servers. Supply the same
+override when adding or rebuilding nodes on restricted networks. Changing
+the endpoint restarts RKE2. The default upstream fallback is disabled for
 this registry. Keep normal docker.io image names in manifests. Other
 registries are independent. This setting does not configure developer Docker
 or GitHub Actions runners. See [RKE2 mirror behavior](https://docs.rke2.io/install/private_registry).

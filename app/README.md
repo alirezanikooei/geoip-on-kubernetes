@@ -15,7 +15,7 @@ make image
 make smoke
 export RUNTIME_PASSWORD=$(openssl rand -hex 16)
 export PG_PASSWORD=$(openssl rand -hex 16)
-export DBIP_API=true
+export DBIP_API=false
 docker compose up -d --wait
 curl -i 'http://127.0.0.1:8080/v1/geoip?ip=8.8.8.8'
 curl -i 'http://127.0.0.1:8080/v1/geoip?ip=8.8.8.8'
@@ -24,8 +24,8 @@ curl -fsS http://127.0.0.1:8080/metrics | grep '^geoip_'
 docker compose down
 ```
 
-Set `export POSTGRES_IMAGE=postgres:17-alpine` before testing if it is already
-cached locally. Otherwise the default uses the Arvan Docker mirror. If Docker
+The default database image is `postgres:17-alpine`. Set `POSTGRES_IMAGE` to a
+trusted mirror or a digest-pinned equivalent before running the commands. If Docker
 gets a 403 from GCR, use `make image-local` instead of `make image`. This uses
 crane via Go to fetch the same pinned runtime through the host network.
 Both targets build a static Linux executable and verify the country file before

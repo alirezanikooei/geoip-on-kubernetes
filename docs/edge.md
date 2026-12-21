@@ -38,7 +38,7 @@ The check downloads checksum-pinned Gateway API definitions and Helm charts
 into .cache/edge, renders the charts and builds the Flux overlay. It uses
 Helm, PyYAML, curl and the Flux CLI installed by make flux. The image
 pins target Linux amd64. Quay images use the configured chart mirror and
-Traefik uses the RKE2 Docker Hub mirror.
+Traefik uses the RKE2 Docker Hub endpoint.
 
 Ansible installs the standard Gateway API definitions, then submits the
 verified charts to the RKE2 Helm controller. Server-side applies can report

@@ -1,7 +1,7 @@
 name: geoip-local
 services:
   db:
-    image: ${POSTGRES_IMAGE:-docker.arvancloud.ir/library/postgres:17-alpine}
+    image: ${POSTGRES_IMAGE:-postgres:17-alpine}
     environment:
       POSTGRES_PASSWORD: ${PG_PASSWORD:?export PG_PASSWORD using openssl rand -hex 16}
       RUNTIME_PASSWORD: ${RUNTIME_PASSWORD:?export RUNTIME_PASSWORD using openssl rand -hex 16}
