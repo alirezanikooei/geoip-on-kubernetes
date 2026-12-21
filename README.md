@@ -69,7 +69,7 @@ The implementation follows the core requirements and **Option 1** of the SRE cha
 | Run a PostgreSQL cluster on Kubernetes | [CloudNativePG cluster](kubernetes/postgres/cluster.yaml.j2) with three local volumes and synchronous replication | `make verify-postgres` checks placement, replication and scraping |
 | Accept an IP and return its country in Go | [HTTP handler](app/main.go) and [lookup logic](app/lookup.go) | `make -C app test` |
 | Store and reuse results in PostgreSQL | [Cache schema](app/migrations/000001_create_cache.up.sql) and [database access](app/database.go) | `make -C app integration` and [cache demonstration](docs/verification.md#request-and-cache) |
-| Automate application deployment with CI/CD | [GitHub Actions](.github/workflows/geoip.yml), [Helm chart](kubernetes/geoip) and [Flux release](gitops/clusters/lab/release.yaml) | `make verify-flux` checks the Git revision, Helm test and running image |
+| Automate application deployment with CI/CD | [GitHub Actions](.github/workflows/geoip.yml), [Helm chart](kubernetes/geoip) and [Flux release](gitops/clusters/lab/release.yaml) | [v0.1.3 promotion](docs/verification.md#release-v013) and `make verify-flux` |
 | Include custom application metrics in monitoring | [ServiceMonitor](kubernetes/geoip/templates/service.yaml), latency histogram, cache, source and failure counters | `make verify-geoip` checks both Prometheus instances |
 | Automate and document the project in one repository | [Make targets](Makefile), [Ansible playbooks](ansible/playbooks), [infrastructure](terraform) and [GitOps manifests](gitops) | [Deployment order](#deployment-order) and [verification guide](docs/verification.md) |
 

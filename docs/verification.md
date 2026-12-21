@@ -8,13 +8,28 @@ These results describe the example lab at the time of verification. Current stat
 
 | Area | Observed result | Evidence |
 |---|---|---|
-| Application release | The v0.1.2 image passed the Go, PostgreSQL, smoke and scan jobs and was published. The promotion job pushed the digest branch, then GitHub denied permission to open a PR. | [Tagged workflow run](https://github.com/alirezanikooei/geoip-on-kubernetes/actions/runs/50740877758) |
-| Deployment | [PR #1](https://github.com/alirezanikooei/geoip-on-kubernetes/pull/1) was opened manually from the generated branch. After merge, Flux applied the digest, both pods ran the published image, and Helm revision 3 passed its cache test. | [Merged change](https://github.com/alirezanikooei/geoip-on-kubernetes/pull/1/files) and `make verify-flux` |
+| Application release | All eight jobs passed for `geoip-v0.1.3`. GitHub Actions published the image and automatically opened PR #2. | [Tagged workflow run](https://github.com/alirezanikooei/geoip-on-kubernetes/actions/runs/50774727437) |
+| Promotion | A reviewer approved the single digest change. Merging PR #2 updated the desired image on `main` at `c0c81d1`. | [Release evidence](#release-v013) |
 | Database | Three instances were ready. The writer had two streaming replication candidates and one required synchronous acknowledgement. | [Replication checks](postgres.md#inspection) |
 | Monitoring | Both Prometheus replicas scraped both API pods. Grafana reported the 12-panel dashboard as provisioned. The three GeoIP alerts were healthy and inactive. | [Dashboard and rule verification](monitoring.md#geoip-api) |
 | LAN access | The hypervisor verified the certificate chain and hostname over TLS 1.3. Repeated lookups returned HTTP 200 and `HIT`. Requests to `/metrics`, `/readyz` and `/version` returned 404. | [External verification playbook](../ansible/playbooks/verify-edge.yml) |
 
-The GitHub permission was subsequently enabled. A future tagged release must confirm automatic PR creation end to end. The [local promotion test](../.github/scripts/test-promote.sh) exercises branch creation and retry behavior with a simulated GitHub client. It cannot verify repository permissions.
+## Release v0.1.3
+
+[PR #2](https://github.com/alirezanikooei/geoip-on-kubernetes/pull/2) changed [one line in the Flux release](https://github.com/alirezanikooei/geoip-on-kubernetes/pull/2/files). Before approval, both pods still ran v0.1.2. The merge selected the following image digest for v0.1.3.
+
+```text
+sha256:6082cb4addf6915d0edd1e88972b5430c41d28c39bc2aa04c2db205ab91eccea
+```
+
+To verify the rollout, run `make verify-flux` from a checkout synced with `main`. Confirm that both running containers report the expected digest with the command below. The workflow verifies publication and promotion. Cluster verification requires separate access.
+
+```bash
+kubectl -n geoip get pods -l app.kubernetes.io/instance=geoip-api \
+  -o custom-columns=NAME:.metadata.name,IMAGE:.status.containerStatuses\[0\].imageID
+```
+
+The previous release required a manually opened PR. Enabling GitHub Actions to create pull requests allowed v0.1.3 to complete that step automatically. A human still reviewed and merged the change.
 
 ## Lab screenshots
 
@@ -32,7 +47,7 @@ CloudNativePG reports three ready instances on three different nodes, each with 
 
 ### GitOps and HTTPS gateway
 
-Both Flux Kustomizations applied the same revision, `dcea646`. Helm revision 3 passed its test. The two API pods ran on separate nodes, Traefik exposed port 443 at `192.168.1.210`, and the Gateway was programmed with both certificates ready.
+This earlier v0.1.2 screenshot shows both Flux Kustomizations applied the same revision, `dcea646`. Helm revision 3 passed its test. The two API pods ran on separate nodes, Traefik exposed port 443 at `192.168.1.210`, and the Gateway was programmed with both certificates ready.
 
 ![Flux reconciliation, API pods, Traefik Service, Gateway, certificates and HTTPRoute](images/flux-gateway.png)
 
