@@ -393,6 +393,7 @@
         "defaults": {
           "unit": "percentunit",
           "min": 0,
+          "max": 1,
           "noValue": "—",
           "color": {
             "mode": "palette-classic"

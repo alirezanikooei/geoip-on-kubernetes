@@ -50,6 +50,12 @@ flowchart TD
 
 The deployed default uses the local country database. External lookups are opt-in. The gateway exposes only the lookup route over HTTPS. Metrics, health checks and administration stay internal. The hostname is private to the lab. See [HTTPS access](docs/edge.md) for a request using the lab CA without changing DNS.
 
+## GeoIP dashboard
+
+![Grafana showing two available API replicas, request rate, latency, PostgreSQL cache outcomes and local lookups](docs/images/geoip-dashboard.png)
+
+During a short run of repeated lookups, the five-minute window showed 1.72 requests per second, 4.79 ms estimated P95 handler latency and a 99.6% cache hit ratio. The small set of repeated addresses favors cache hits. This example demonstrates [application instrumentation](docs/monitoring.md#geoip-api) and does not measure maximum throughput.
+
 ## Requirement mapping
 
 The implementation follows the core requirements and **Option 1** of the SRE challenge. The alternative logging stack is outside this scope. All paths below are in this repository. Run Make targets from the repository root unless indicated.
