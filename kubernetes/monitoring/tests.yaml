@@ -166,3 +166,60 @@ tests:
       - expr: count(ALERTS{alertname="KubeDeploymentReplicasMismatch",alertstate="firing"})
         eval_time: 6m
         exp_samples: [{labels: '{}', value: 1}]
+  - name: Sustained API failure and cache bypass then recovery
+    interval: 30s
+    input_series:
+      - series: 'geoip_http_request_duration_seconds_count{namespace="geoip",service="geoip-api",code="503"}'
+        values: '0+1x30 30x20'
+      - series: 'geoip_http_request_duration_seconds_count{namespace="geoip",service="geoip-api",code="200"}'
+        values: '0+9x50'
+      - series: 'geoip_http_request_duration_seconds_bucket{namespace="geoip",service="geoip-api",le="0.5"}'
+        values: '0+8x30 250+10x19'
+      - series: 'geoip_http_request_duration_seconds_bucket{namespace="geoip",service="geoip-api",le="1"}'
+        values: '0+10x50'
+      - series: 'geoip_http_request_duration_seconds_bucket{namespace="geoip",service="geoip-api",le="+Inf"}'
+        values: '0+10x50'
+      - series: 'geoip_cache_requests_total{namespace="geoip",service="geoip-api",result="BYPASS"}'
+        values: '0+2x30 60x20'
+      - series: 'geoip_cache_requests_total{namespace="geoip",service="geoip-api",result="HIT"}'
+        values: '0+7x50'
+    alert_rule_test:
+      - {eval_time: 4m, alertname: GeoIPHighErrorRate, exp_alerts: []}
+      - {eval_time: 4m, alertname: GeoIPCacheBypass, exp_alerts: []}
+      - {eval_time: 9m, alertname: GeoIPHighLatency, exp_alerts: []}
+      - eval_time: 12m
+        alertname: GeoIPHighErrorRate
+        exp_alerts:
+          - exp_labels: {severity: critical, namespace: geoip, service: geoip-api}
+            exp_annotations:
+              summary: GeoIP returns over 5% HTTP 5xx responses
+              description: Check API logs and dependency errors in SRE / GeoIP API.
+      - eval_time: 12m
+        alertname: GeoIPHighLatency
+        exp_alerts:
+          - exp_labels: {severity: warning, namespace: geoip, service: geoip-api}
+            exp_annotations:
+              summary: GeoIP P95 lookup latency exceeds 500 ms
+              description: Compare cache outcomes with PostgreSQL and lookup provider health.
+      - eval_time: 12m
+        alertname: GeoIPCacheBypass
+        exp_alerts:
+          - exp_labels: {severity: warning, namespace: geoip, service: geoip-api}
+            exp_annotations:
+              summary: Over 10% of GeoIP cache operations bypass PostgreSQL
+              description: Check CNPG primary readiness and API database read and write errors.
+      - {eval_time: 23m, alertname: GeoIPHighErrorRate, exp_alerts: []}
+      - {eval_time: 23m, alertname: GeoIPHighLatency, exp_alerts: []}
+      - {eval_time: 23m, alertname: GeoIPCacheBypass, exp_alerts: []}
+  - name: Sparse failed requests and unrelated services do not page
+    interval: 30s
+    input_series:
+      - series: 'geoip_http_request_duration_seconds_count{namespace="geoip",service="geoip-api",code="500"}'
+        values: '0+1x32'
+      - series: 'geoip_http_request_duration_seconds_count{namespace="other",service="geoip-api",code="500"}'
+        values: '0+100x32'
+      - series: 'geoip_cache_requests_total{namespace="geoip",service="geoip-api",result="BYPASS"}'
+        values: '0+0.5x32'
+    alert_rule_test:
+      - {eval_time: 15m, alertname: GeoIPHighErrorRate, exp_alerts: []}
+      - {eval_time: 15m, alertname: GeoIPCacheBypass, exp_alerts: []}

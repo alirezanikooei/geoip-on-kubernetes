@@ -63,3 +63,19 @@
             stdin: "{{ lookup('file', manifests ~ '/dashboard.yaml') }}"
           register: dashboard
           changed_when: "'unchanged' not in dashboard.stdout"
+        - name: Provision GeoIP dashboard through the Grafana sidecar
+          ansible.builtin.command:
+            cmd: "{{ rke2_kubectl }} apply -f -"
+            stdin: |
+              apiVersion: v1
+              kind: ConfigMap
+              metadata:
+                name: sre-geoip-dashboard
+                namespace: monitoring
+                labels:
+                  grafana_dashboard: "1"
+              data:
+                sre-geoip.json: |
+                  {{ lookup('file', manifests ~ '/geoip.json') | indent(4) }}
+          register: geoip_dashboard
+          changed_when: "'unchanged' not in geoip_dashboard.stdout"

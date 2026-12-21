@@ -116,3 +116,44 @@ The initial null receiver discards notifications. Configure
 a receiver and test firing and resolution before relying on paging.
 
 See [alert routing and notification tests](alerting.md) for email activation and synthetic verification.
+
+## GeoIP API
+
+Run `make test-rules`, `make monitoring`, then `make verify-monitoring`.
+Ansible provisions [SRE / GeoIP API](../kubernetes/monitoring/geoip.json) via
+the Grafana sidecar. Open [/d/sre-geoip](http://127.0.0.1:3000/d/sre-geoip)
+through the tunnel above. Verify the dashboard visually after provisioning.
+The automated check validates the ConfigMap, runs the panel queries through
+Thanos and checks the rules on both Prometheus instances.
+
+Rates and quantiles use rolling five-minute windows. The Go client creates
+labelled series on first use. Empty error or lookup-source panels are expected
+until the corresponding events occur. Idle periods have no meaningful latency
+or hit ratio. To demonstrate cache traffic, run the following on an RKE2
+server as root. This can populate the cache. Use a second shell for the loop.
+
+```sh
+kubectl -n geoip port-forward svc/geoip-api 8080:80
+```
+
+```sh
+for i in $(seq 1 45); do
+  curl -fsS -D - -o /dev/null 'http://127.0.0.1:8080/v1/geoip?ip=8.8.8.8' | grep -i '^x-cache'
+  sleep 2
+done
+```
+
+Allow two 30-second scrapes before interpreting rates. Port forwarding targets
+one pod. These are starting thresholds for the lab, to tune against traffic.
+
+| Alert | Five-minute window | Sustained for | Severity |
+| --- | --- | --- | --- |
+| GeoIPHighErrorRate | >5% 5xx among at least 20 requests | 5m | critical |
+| GeoIPHighLatency | P95 >500 ms with at least 20 requests | 10m | warning |
+| GeoIPCacheBypass | >10% bypass among at least 10 cache outcomes | 5m | warning |
+
+The minimum volumes apply to estimated increases across replicas. A normal
+cache miss is distinct from a bypass caused by a database failure. Check
+read/write error rates and CNPG status on bypass. Existing TargetDown and
+KubeDeploymentReplicasMismatch cover scrape failures and replica shortages.
+The existing Alertmanager email routes handle both severities.

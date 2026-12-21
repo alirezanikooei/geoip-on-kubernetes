@@ -44,6 +44,15 @@
                 pvcs = get('pvc','-n','monitoring','-o','json')['items']
                 bound = [p for p in pvcs if p['status']['phase']=='Bound' and p['spec']['storageClassName']=='local-lvm']
                 assert len(bound) >= 6, 'Expected six bound local-lvm claims'
+                dashboard = get('cm','sre-geoip-dashboard','-n','monitoring','-o','json')
+                assert dashboard['metadata']['labels']['grafana_dashboard']=='1'
+                board = json.loads(dashboard['data']['sre-geoip.json'])
+                assert board['uid']=='sre-geoip' and board['panels']
+                for panel in board['panels']:
+                    for target in panel['targets']:
+                        params = urllib.parse.urlencode(dict(query=target['expr'],partial_response='false'))
+                        reply = api('thanos-query:9090','api/v1/query?'+params)
+                        assert reply['status']=='success' and not reply.get('warnings'), panel['title']
                 assert api('monitoring-grafana:http-web','api/health')['database']=='ok', 'Grafana DB unavailable'
                 nodes = {{ groups.guests | length }}
                 for name in replicas('alertmanager', 3):
@@ -57,7 +66,8 @@
                         result = prom('query?query='+metric)['result']
                         assert len(result) >= nodes, (name, metric, 'missing node samples')
                     rules = [r for g in prom('rules')['groups'] for r in g['rules']]
-                    for alert in ['OpenEBSNodePluginUnavailable','KeepalivedVIPOwnership','KubernetesVIPUnavailable',
+                    for alert in ['GeoIPHighErrorRate','GeoIPHighLatency','GeoIPCacheBypass',
+                                  'OpenEBSNodePluginUnavailable','KeepalivedVIPOwnership','KubernetesVIPUnavailable',
                                   'KeepalivedServiceDown','KeepalivedProbeStale','PrometheusHARedundancyLost',
                                   'AlertmanagerHARedundancyLost','ThanosQueryHARedundancyLost','KubeNodeNotReady']:
                         matches = [r for r in rules if r['name']==alert]

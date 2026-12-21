@@ -98,6 +98,41 @@ alertmanager:
           resources:
             requests: {storage: 1Gi}
 additionalPrometheusRulesMap:
+  geoip:
+    groups:
+      - name: sre.geoip
+        rules:
+          - alert: GeoIPHighErrorRate
+            expr: |
+              sum(rate(geoip_http_request_duration_seconds_count{namespace="geoip",service="geoip-api",code=~"5.."}[5m]))
+                / sum(rate(geoip_http_request_duration_seconds_count{namespace="geoip",service="geoip-api"}[5m])) > 0.05
+              and sum(increase(geoip_http_request_duration_seconds_count{namespace="geoip",service="geoip-api"}[5m])) >= 20
+            for: 5m
+            labels: {severity: critical, namespace: geoip, service: geoip-api}
+            annotations:
+              summary: GeoIP returns over 5% HTTP 5xx responses
+              description: Check API logs and dependency errors in SRE / GeoIP API.
+          - alert: GeoIPHighLatency
+            expr: |
+              histogram_quantile(0.95, sum by (le) (
+                rate(geoip_http_request_duration_seconds_bucket{namespace="geoip",service="geoip-api"}[5m])
+              )) > 0.5
+              and sum(increase(geoip_http_request_duration_seconds_count{namespace="geoip",service="geoip-api"}[5m])) >= 20
+            for: 10m
+            labels: {severity: warning, namespace: geoip, service: geoip-api}
+            annotations:
+              summary: GeoIP P95 lookup latency exceeds 500 ms
+              description: Compare cache outcomes with PostgreSQL and lookup provider health.
+          - alert: GeoIPCacheBypass
+            expr: |
+              sum(rate(geoip_cache_requests_total{namespace="geoip",service="geoip-api",result="BYPASS"}[5m]))
+                / sum(rate(geoip_cache_requests_total{namespace="geoip",service="geoip-api"}[5m])) > 0.10
+              and sum(increase(geoip_cache_requests_total{namespace="geoip",service="geoip-api"}[5m])) >= 10
+            for: 5m
+            labels: {severity: warning, namespace: geoip, service: geoip-api}
+            annotations:
+              summary: Over 10% of GeoIP cache operations bypass PostgreSQL
+              description: Check CNPG primary readiness and API database read and write errors.
   sre-health:
     groups:
       - name: sre.resources

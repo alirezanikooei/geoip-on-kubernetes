@@ -1,6 +1,7 @@
 """Lint the installed chart's rendered rules and test the actual SRE overrides."""
 from collections import Counter
 import hashlib
+import json
 from pathlib import Path
 import shutil
 import subprocess
@@ -45,5 +46,17 @@ with tempfile.TemporaryDirectory() as tmp:
                                      ('lint.yaml', lint_groups, '--lint-fatal')]:
         (Path(tmp) / filename).write_text(yaml.safe_dump({'groups': bundle}))
         subprocess.run(['promtool', 'check', 'rules', option, filename], cwd=tmp, check=True)
+    # Parse every panel expression with the same PromQL parser as the alerts.
+    dashboard = json.loads((directory / 'geoip.json').read_text())
+    panels = dashboard['panels']
+    assert panels and len({p['id'] for p in panels}) == len(panels)
+    expressions = []
+    for panel in panels:
+        assert panel['datasource']['uid'] == 'prometheus' and panel['targets']
+        for target in panel['targets']:
+            expressions.append({'record': f"panel_{panel['id']}_{target['refId']}", 'expr': target['expr']})
+    bundle = {'groups': [{'name': 'dashboard', 'rules': expressions}]}
+    (Path(tmp) / 'dashboard.yaml').write_text(yaml.safe_dump(bundle))
+    subprocess.run(['promtool', 'check', 'rules', 'dashboard.yaml'], cwd=tmp, check=True)
     shutil.copyfile(directory / 'tests.yaml', Path(tmp) / 'tests.yaml')
     subprocess.run(['promtool', 'test', 'rules', 'tests.yaml'], cwd=tmp, check=True)
