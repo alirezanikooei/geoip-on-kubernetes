@@ -1,11 +1,11 @@
 name: GeoIP
 on:
   pull_request:
-    paths: ['app/**', '.github/workflows/geoip.yml']
+    paths: ['app/**', '.github/workflows/geoip.yml', '.github/scripts/**']
   push:
     branches: [main]
     tags: ['geoip-v*']
-    paths: ['app/**', '.github/workflows/geoip.yml']
+    paths: ['app/**', '.github/workflows/geoip.yml', '.github/scripts/**']
   workflow_dispatch:
 
 permissions:
@@ -19,14 +19,22 @@ env:
   POSTGRES_IMAGE: postgres:17-alpine@sha256:b0f9560a2de083e2cc7382e75f808c7381a32852a7ec49117deedb300e552b24
 
 jobs:
-  lint:
+  promotion-tests:
     runs-on: ubuntu-latest
-    timeout-minutes: 10
+    timeout-minutes: 5
     steps:
       - &checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+      - run: bash .github/scripts/test-promote.sh
+        working-directory: .
+
+  lint:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - *checkout
       - &go
         uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
@@ -67,7 +75,7 @@ jobs:
       - run: go run golang.org/x/vuln/cmd/govulncheck@v1.11.0 ./...
 
   build:
-    needs: [lint, unit, integration, go-security]
+    needs: [promotion-tests, lint, unit, integration, go-security]
     runs-on: ubuntu-latest
     timeout-minutes: 15
     steps:
@@ -104,6 +112,8 @@ jobs:
 
   publish:
     needs: build
+    outputs:
+      digest: ${{ steps.push.outputs.digest }}
     if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/geoip-v')
     runs-on: ubuntu-latest
     timeout-minutes: 10
@@ -116,16 +126,44 @@ jobs:
           name: tested-image
           path: ${{ runner.temp }}
       - name: Publish the tested image to GHCR
+        id: push
         working-directory: .
         env:
           TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
+          set -o pipefail
           docker load -i "$RUNNER_TEMP/geoip.tar"
           image="ghcr.io/${GITHUB_REPOSITORY_OWNER,,}/geoip-api:${GITHUB_REF_NAME#geoip-v}"
           docker tag geoip-api:local "$image"
           echo "$TOKEN" | docker login ghcr.io -u "$GITHUB_ACTOR" --password-stdin
           # Publish the tested RKE2 platform without an extra OCI index or attestation manifests.
-          docker push --platform linux/amd64 "$image"
-          digest=$(docker buildx imagetools inspect "$image" --format '{{.Manifest.Digest}}')
+          # Capture the digest from this push, even if the tag is later moved.
+          docker push --platform linux/amd64 "$image" | tee "$RUNNER_TEMP/push.log"
+          digest=$(awk '$2 == "digest:" {print $3}' "$RUNNER_TEMP/push.log")
           [[ "$digest" =~ ^sha256:[0-9a-f]{64}$ ]]
+          docker buildx imagetools inspect "${image%:*}@$digest" >/dev/null
+          echo "digest=$digest" >> "$GITHUB_OUTPUT"
           echo "${image%:*}@$digest" >> "$GITHUB_STEP_SUMMARY"
+
+  promote:
+    needs: publish
+    if: github.event_name == 'push' && github.ref_type == 'tag'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    concurrency: promote-${{ github.ref_name }}
+    permissions:
+      contents: write
+      pull-requests: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: main
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Propose the published digest for manual review
+        working-directory: .
+        env:
+          GH_TOKEN: ${{ github.token }}
+          IMAGE_DIGEST: ${{ needs.publish.outputs.digest }}
+        shell: bash
+        run: bash .github/scripts/promote.sh | tee -a "$GITHUB_STEP_SUMMARY"

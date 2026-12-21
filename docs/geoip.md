@@ -94,3 +94,28 @@ For failures inspect events in database and geoip, migration Job logs
 (`kubectl -n database logs job/geoip-api-migrate`) and smoke Pod logs
 (`kubectl -n geoip logs geoip-api-smoke`). Successful hooks are removed.
 The smoke client reuses the pinned Python image from the alerting test.
+
+## Release approval
+
+Run `bash .github/scripts/test-promote.sh` from the repository root to test
+against a temporary local remote with a simulated GitHub CLI.
+
+Before releasing, enable **Allow GitHub Actions to create and approve pull
+requests** in Settings → Actions → General. Keep default token permissions
+read-only. Protect main with required pull requests, one approving review,
+dismissal of stale approvals and no bypass. Protect geoip-v* tags against
+unauthorized creation, updates and deletion. The workflow never approves
+or merges. The repository rules enforce review for all writers.
+
+Tag a reviewed commit on main with a fresh geoip-vX.Y.Z tag. After tests,
+scanning and publication, the promotion job uses the push digest and the
+built-in GitHub token to propose a single change on promote/geoip-vX.Y.Z.
+No PAT or cluster credentials are required. Check the release run, compare
+the PR digest to the publish summary and review the migrations. Close stale
+proposals. If satisfied, approve and merge. Flux picks up main automatically.
+The application workflow excludes digest-only changes, so merging does
+not publish another image. Pull main locally and run `make verify-flux`.
+
+If PR creation fails after publication, correct permissions and re-run
+only the failed job. A matching remote branch can be reused. Existing
+PRs, including closed ones, are left alone. Never reuse a release tag.

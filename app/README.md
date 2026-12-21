@@ -97,7 +97,7 @@ Push a tag such as `geoip-v0.1.0` on a reviewed main commit to run all checks
 and publish the tested image to `ghcr.io/alirezanikooei/geoip-api:0.1.0`.
 Only the publish job has package write permission. Protect release tags on
 GitHub. Verify package visibility and anonymous pulls before cluster deployment.
-Record the digest from the job summary. This workflow does not modify Kubernetes.
+The promotion job opens a [digest review PR](../docs/geoip.md#release-approval). Flux deploys after merge.
 
 ## Attribution
 
