@@ -16,6 +16,49 @@ These results describe the example lab at the time of verification. Current stat
 
 The GitHub permission was subsequently enabled. A future tagged release must confirm automatic PR creation end to end. The [local promotion test](../.github/scripts/test-promote.sh) exercises branch creation and retry behavior with a simulated GitHub client. It cannot verify repository permissions.
 
+## Lab screenshots
+
+### HTTPS lookup and cache reuse
+
+Two consecutive HTTPS requests for `8.8.4.4` returned the same country and HTTP 200. The first response shows `X-Cache: MISS` and the second shows `X-Cache: HIT`. The API sets `Cache-Control: no-store` to prevent HTTP response caching. The lookup cache lives in PostgreSQL.
+
+![Two curl requests using the lab CA showing a cache miss followed by a hit](images/https-cache.png)
+
+### PostgreSQL placement and replication
+
+CloudNativePG reports three ready instances on three different nodes, each with a bound 10 GiB claim. Both standbys are streaming. The `ANY 1` setting requires one synchronous standby acknowledgement for normal commits.
+
+![CloudNativePG health, node placement, bound volumes and two streaming quorum candidates](images/postgres-ha.png)
+
+### GitOps and HTTPS gateway
+
+Both Flux Kustomizations applied the same revision, `dcea646`. Helm revision 3 passed its test. The two API pods ran on separate nodes, Traefik exposed port 443 at `192.168.1.210`, and the Gateway was programmed with both certificates ready.
+
+![Flux reconciliation, API pods, Traefik Service, Gateway, certificates and HTTPRoute](images/flux-gateway.png)
+
+### Notification delivery
+
+The inbox shows a grouped `KubeDeploymentReplicasMismatch` warning at 12:11 AM and its resolution at 12:16 AM. These timestamps reflect email delivery. The [synthetic notification test](alerting.md#end-to-end-test) provides a repeatable check without disrupting a workload.
+
+![Firing and resolved warning emails for a deployment replica mismatch](images/alert-email.png)
+
+### Kubernetes monitoring
+
+The cluster dashboard shows 18.1% CPU utilization and 49.4% memory utilization at capture time. CPU requests accounted for 80% of capacity, which matters when scheduling additional workloads. See the [GeoIP dashboard](../README.md#geoip-dashboard) for request latency and cache behavior.
+
+![Cluster CPU and memory utilization, requests and namespace breakdown](images/cluster-resources.png)
+
+<details>
+<summary>Network bandwidth, packet rates and storage I/O by namespace</summary>
+
+![Receive and transmit bandwidth by namespace](images/network-bandwidth.png)
+
+![Transmitted bandwidth, packet rates and dropped receive packets](images/network-packets.png)
+
+![Dropped transmit packets, read and write operations, and storage throughput](images/storage-io.png)
+
+</details>
+
 ## Checks without a cluster
 
 Start at the repository root. See the [app prerequisites](../app/README.md#run-locally). Terraform initialization downloads the provider. The Terraform tests use a mock provider. Rule tests require Helm 3, promtool and PyYAML.
