@@ -1,0 +1,17 @@
+crds:
+  enabled: true
+image:
+  repository: quay.dockerproxy.net/jetstack/cert-manager-controller
+  digest: sha256:9ac8a9d96f95e85f4be4d739f518990a6a5366e59033a3c37b3f4b7f5ca9466e
+webhook:
+  image:
+    repository: quay.dockerproxy.net/jetstack/cert-manager-webhook
+    digest: sha256:a92e20fc9ea671848eb45bbd3e2194b5a26be92f2da4b68ff0dc2071f3f0d707
+cainjector:
+  image:
+    repository: quay.dockerproxy.net/jetstack/cert-manager-cainjector
+    digest: sha256:f83913216e26ac32405698b64d9df25882417429130de99078241301eb3048a2
+startupapicheck:
+  image:
+    repository: quay.dockerproxy.net/jetstack/cert-manager-startupapicheck
+    digest: sha256:f336355b9936264a192f1000b706287ecfe85e557b971087ed9a373b91eacac6

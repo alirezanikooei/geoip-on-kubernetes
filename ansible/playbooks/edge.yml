@@ -1,0 +1,97 @@
+- name: Deploy LAN load balancing, HTTPS and the GeoIP route
+  hosts: guests
+  gather_facts: false
+  become: true
+  any_errors_fatal: true
+  vars_files:
+    - ../roles/rke2/defaults/main.yml
+    - "../../terraform/environments/{{ lookup('env', 'SRE_ENV', default='lab') }}/cluster.yml"
+  vars:
+    edge: "{{ playbook_dir }}/../../kubernetes/edge"
+    cache: "{{ playbook_dir }}/../../.cache/edge"
+  tasks:
+    - name: Bootstrap once using the control plane kubeconfig
+      run_once: true
+      block:
+        - name: Ensure the application VIP is independent
+          ansible.builtin.assert:
+            that:
+              - edge_vip != api_vip
+              - edge_vip not in groups.guests | map('extract', hostvars, 'ansible_host') | list
+        - name: Require the application and Flux source
+          ansible.builtin.command: "{{ rke2_kubectl }} {{ item }}"
+          changed_when: false
+          loop:
+            - -n geoip get service/geoip-api
+            - -n flux-system wait --for=condition=Ready gitrepository.source.toolkit.fluxcd.io/geoip-platform --timeout=90s
+        - name: Install standard Gateway API definitions
+          ansible.builtin.command:
+            cmd: "{{ rke2_kubectl }} apply --server-side --field-manager=ansible-edge -f -"
+            stdin: "{{ lookup('file', cache ~ '/gateway.yaml') }}"
+        - name: Wait for routing APIs
+          ansible.builtin.command: >-
+            {{ rke2_kubectl }} wait --for=condition=Established --timeout=90s
+            crd/gateways.gateway.networking.k8s.io crd/httproutes.gateway.networking.k8s.io
+            crd/gatewayclasses.gateway.networking.k8s.io
+          changed_when: false
+        - name: Install checksum-verified chart archives via RKE2
+          ansible.builtin.command:
+            cmd: "{{ rke2_kubectl }} apply --server-side --field-manager=ansible-edge -f -"
+            stdin: "{{ lookup('file', cache ~ '/' ~ item ~ '.yaml') }}"
+          loop: [metallb, cert-manager, traefik]
+        - name: Wait for controller workloads to exist
+          ansible.builtin.command: "{{ rke2_kubectl }} -n {{ item }} -o name"
+          loop:
+            - metallb-system get deployment/metallb-controller
+            - metallb-system get daemonset/metallb-speaker
+            - cert-manager get deployment/cert-manager
+            - cert-manager get deployment/cert-manager-webhook
+            - cert-manager get deployment/cert-manager-cainjector
+            - edge-system get deployment/traefik
+          register: workloads
+          until: workloads.rc == 0
+          retries: 90
+          delay: 5
+          changed_when: false
+        - name: Wait for workloads including initial image pulls
+          ansible.builtin.command: "{{ rke2_kubectl }} -n {{ item }} --timeout=20m"
+          loop:
+            - metallb-system rollout status deployment/metallb-controller
+            - metallb-system rollout status daemonset/metallb-speaker
+            - cert-manager rollout status deployment/cert-manager
+            - cert-manager rollout status deployment/cert-manager-webhook
+            - cert-manager rollout status deployment/cert-manager-cainjector
+            - edge-system rollout status deployment/traefik
+          changed_when: false
+        - name: Require successful Helm jobs including webhook startup checks
+          ansible.builtin.command: >-
+            {{ rke2_kubectl }} -n kube-system wait --for=condition=complete --timeout=20m
+            job/helm-install-metallb job/helm-install-cert-manager job/helm-install-traefik
+          changed_when: false
+        - name: Allocate the reserved LAN address to Traefik only
+          ansible.builtin.command:
+            cmd: "{{ rke2_kubectl }} apply -f -"
+            stdin: "{{ lookup('template', edge ~ '/pool.yaml.j2') }}"
+          register: pool
+          until: pool.rc == 0
+          retries: 12
+          delay: 5
+          changed_when: "'created' in pool.stdout or 'configured' in pool.stdout"
+        - name: Create the private issuer and certificates in the gateway namespace
+          ansible.builtin.command:
+            cmd: "{{ rke2_kubectl }} apply -f -"
+            stdin: "{{ lookup('file', edge ~ '/issuer.yaml') }}"
+          register: issuer
+          changed_when: "'created' in issuer.stdout or 'configured' in issuer.stdout"
+        - name: Wait for TLS issuance before exposing the route
+          ansible.builtin.command: >-
+            {{ rke2_kubectl }} -n edge-system wait --for=condition=Ready --timeout=180s
+            certificate/lab-root certificate/geoip-tls
+          changed_when: false
+        - name: Bind the listener and delegate route management to Flux
+          ansible.builtin.command:
+            cmd: "{{ rke2_kubectl }} apply -f -"
+            stdin: "{{ lookup('file', edge ~ '/' ~ item) }}"
+          loop: [gateway.yaml, access.yaml, sync.yaml]
+          register: sync
+          changed_when: "'created' in sync.stdout or 'configured' in sync.stdout"

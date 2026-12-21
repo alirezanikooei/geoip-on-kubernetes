@@ -1,0 +1,23 @@
+apiVersion: gateway.networking.k8s.io/v1
+kind: Gateway
+metadata: {name: geoip, namespace: edge-system}
+spec:
+  gatewayClassName: traefik
+  listeners:
+    - name: https
+      hostname: geoip.lab.test
+      protocol: HTTPS
+      # Traefik listens here inside the pod. The LoadBalancer exposes 443.
+      port: 8443
+      tls:
+        mode: Terminate
+        certificateRefs:
+          - name: geoip-tls
+      allowedRoutes:
+        namespaces:
+          from: Selector
+          selector:
+            matchLabels:
+              kubernetes.io/metadata.name: geoip
+        kinds:
+          - kind: HTTPRoute

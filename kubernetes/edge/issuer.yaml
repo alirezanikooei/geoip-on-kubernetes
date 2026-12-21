@@ -1,0 +1,47 @@
+apiVersion: cert-manager.io/v1
+kind: Issuer
+metadata: {name: bootstrap-root, namespace: edge-system}
+spec:
+  selfSigned: {}
+---
+apiVersion: cert-manager.io/v1
+kind: Certificate
+metadata: {name: lab-root, namespace: edge-system}
+spec:
+  isCA: true
+  commonName: GeoIP Lab Root CA
+  subject:
+    organizations: [GeoIP Lab]
+  duration: 43800h
+  renewBefore: 720h
+  secretName: lab-root
+  privateKey:
+    algorithm: ECDSA
+    size: 256
+    rotationPolicy: Never
+  issuerRef:
+    name: bootstrap-root
+    kind: Issuer
+---
+apiVersion: cert-manager.io/v1
+kind: Issuer
+metadata: {name: lab-ca, namespace: edge-system}
+spec:
+  ca:
+    secretName: lab-root
+---
+apiVersion: cert-manager.io/v1
+kind: Certificate
+metadata: {name: geoip-tls, namespace: edge-system}
+spec:
+  dnsNames: [geoip.lab.test]
+  secretName: geoip-tls
+  duration: 2160h
+  renewBefore: 720h
+  privateKey:
+    algorithm: ECDSA
+    size: 256
+    rotationPolicy: Always
+  issuerRef:
+    name: lab-ca
+    kind: Issuer

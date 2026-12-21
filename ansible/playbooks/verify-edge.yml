@@ -1,0 +1,79 @@
+- name: Verify the gateway and export only the public CA certificate
+  hosts: guests
+  gather_facts: false
+  become: true
+  any_errors_fatal: true
+  vars_files:
+    - ../roles/rke2/defaults/main.yml
+    - "../../terraform/environments/{{ lookup('env', 'SRE_ENV', default='lab') }}/cluster.yml"
+  vars:
+    site: "{{ lookup('file', playbook_dir ~ '/../../terraform/environments/' ~ lookup('env', 'SRE_ENV', default='lab') ~ '/environment.json') | from_json }}"
+  tasks:
+    - name: Check from one server and the LAN
+      run_once: true
+      block:
+        - name: Require healthy Flux route reconciliation
+          ansible.builtin.command: >-
+            {{ rke2_kubectl }} -n flux-system wait --for=condition=Ready --timeout=6m
+            kustomization.kustomize.toolkit.fluxcd.io/lab-edge
+          changed_when: false
+        - name: Check address, replicas, certificates and Gateway API status
+          ansible.builtin.command:
+            argv:
+              - python3
+              - -c
+              - |
+                import json, subprocess
+                def get(resource, ns='edge-system'):
+                    return json.loads(subprocess.check_output([{{ rke2_kubectl.split() | map('to_json') | join(', ') }},
+                        '-n', ns, 'get', resource, '-o', 'json']))['status']
+                def ready(status, required):
+                    ok = {c['type'] for c in status['conditions'] if c['status']=='True'}
+                    assert required <= ok, status['conditions']
+                assert get('svc/traefik')['loadBalancer']['ingress'][0]['ip'] == {{ edge_vip | to_json }}
+                assert get('deployment/traefik')['availableReplicas'] >= 2
+                for cert in ['lab-root', 'geoip-tls']:
+                    ready(get('certificate/'+cert), {'Ready'})
+                ready(get('gateway.gateway.networking.k8s.io/geoip'), {'Accepted','Programmed'})
+                route = get('httproute.gateway.networking.k8s.io/geoip', 'geoip')
+                parent = next(p for p in route['parents'] if p['controllerName']=='traefik.io/gateway-controller')
+                ready(parent, {'Accepted','ResolvedRefs'})
+          register: checks
+          until: checks.rc == 0
+          retries: 30
+          delay: 5
+          changed_when: false
+        - name: Read the public root certificate
+          ansible.builtin.command: >-
+            {{ rke2_kubectl }} -n edge-system get secret lab-root -o 'jsonpath={.data.tls\.crt}'
+          register: root_ca
+          changed_when: false
+        - name: Save public trust anchor on the workstation
+          ansible.builtin.copy:
+            dest: "{{ playbook_dir }}/../../.cache/edge/lab-ca.crt"
+            content: "{{ root_ca.stdout | b64decode }}"
+            mode: '0644'
+          delegate_to: localhost
+          become: false
+        - name: Test verified HTTPS and blocked internal endpoints from the LAN
+          delegate_to: "{{ site.hypervisor }}"
+          vars:
+            ansible_host: "{{ site.hypervisor }}"
+            ansible_user: "{{ site.ansible_user }}"
+            ansible_ssh_common_args: ""
+          become: false
+          ansible.builtin.command:
+            cmd: >-
+              curl --silent --show-error --noproxy '*' --max-time 10 --cacert /dev/stdin
+              --resolve geoip.lab.test:443:{{ edge_vip }} --write-out '%{http_code}'
+              https://geoip.lab.test{{ item }}
+            stdin: "{{ root_ca.stdout | b64decode }}"
+          loop: ['/v1/geoip?ip=8.8.8.8', '/metrics', '/readyz']
+          register: probe
+          until: >-
+            probe.rc == 0 and
+            ((probe.stdout.endswith('200') and '"country_code"' in probe.stdout) if item.startswith('/v1/')
+            else probe.stdout.endswith('404'))
+          retries: 10
+          delay: 3
+          changed_when: false

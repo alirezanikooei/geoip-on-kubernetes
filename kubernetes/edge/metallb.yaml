@@ -1,0 +1,10 @@
+frrk8s:
+  enabled: false
+controller:
+  image:
+    repository: quay.dockerproxy.net/metallb/controller
+    tag: v0.16.2@sha256:f31c45f9412e21da684e24f11ddfe5b26f6a996df72e9417b8e93bc80dfc2c27
+speaker:
+  image:
+    repository: quay.dockerproxy.net/metallb/speaker
+    tag: v0.16.2@sha256:9bcf1a453fd531f1f418c9dda38fc283899823d7238332a3bf7eba2a53f97a62

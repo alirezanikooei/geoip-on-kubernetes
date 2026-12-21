@@ -1,0 +1,50 @@
+image:
+  registry: docker.io
+  repository: library/traefik
+  digest: sha256:dc8d40892232d26d94ef3548e9d72df94ef693bbd06503e02dd0bdc422672074
+versionOverride: v3.8.2
+deployment:
+  replicas: 2
+  podLabels:
+    edge-role: geoip-gateway
+podDisruptionBudget:
+  enabled: true
+  minAvailable: 1
+affinity:
+  podAntiAffinity:
+    requiredDuringSchedulingIgnoredDuringExecution:
+      - topologyKey: kubernetes.io/hostname
+        labelSelector:
+          matchLabels:
+            edge-role: geoip-gateway
+resources:
+  requests: {cpu: 50m, memory: 64Mi}
+  limits: {memory: 256Mi}
+ingressClass:
+  enabled: false
+providers:
+  kubernetesIngress:
+    enabled: false
+  kubernetesCRD:
+    enabled: false
+  kubernetesGateway:
+    enabled: true
+    namespaces: [edge-system, geoip]
+    crossProviderNamespaces: [""]
+gateway:
+  enabled: false
+gatewayClass:
+  enabled: true
+api:
+  dashboard: false
+ports:
+  web:
+    expose:
+      default: false
+service:
+  annotations:
+    metallb.io/address-pool: geoip-edge
+  spec:
+    type: LoadBalancer
+    externalTrafficPolicy: Cluster
+    allocateLoadBalancerNodePorts: false

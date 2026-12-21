@@ -153,3 +153,19 @@ flux: flux-check
 verify-flux: check-config
 	$(K8S) playbooks/verify-flux.yml
 	$(MAKE) verify-geoip
+
+.PHONY: edge-check edge verify-edge
+edge-check: check-config
+	python3 scripts/prepare-edge.py
+	.cache/bin/flux build kustomization lab-edge --dry-run --path gitops/edge/lab --kustomization-file kubernetes/edge/sync.yaml >/dev/null
+	$(K8S) playbooks/edge.yml --syntax-check
+	$(K8S) playbooks/verify-edge.yml --syntax-check
+
+edge: edge-check
+	@test -z "$$(git status --porcelain -- gitops/edge)" && test "$$(git rev-parse HEAD)" = "$$(git ls-remote origin refs/heads/main | cut -f1)" || { echo "Commit and push the route to main first"; exit 1; }
+	$(K8S) playbooks/edge.yml
+	$(MAKE) verify-edge
+
+verify-edge: check-config
+	mkdir -p .cache/edge
+	$(K8S) playbooks/verify-edge.yml

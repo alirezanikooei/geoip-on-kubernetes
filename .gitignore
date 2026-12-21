@@ -21,3 +21,4 @@ __pycache__/
 *.mmdb
 *.mmdb.gz
 /.cache/flux.yaml
+/.cache/edge/

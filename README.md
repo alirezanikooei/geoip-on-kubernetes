@@ -150,3 +150,7 @@ See [CloudNativePG deployment and replication checks](docs/postgres.md).
 ## GeoIP deployment
 
 See the [Flux GitOps, Helm deployment, database bootstrap and verification guide](docs/geoip.md).
+
+## HTTPS gateway
+
+See [LAN access, private TLS, and verification](docs/edge.md) after deploying Flux.
