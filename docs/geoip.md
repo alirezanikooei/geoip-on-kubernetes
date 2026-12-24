@@ -69,7 +69,7 @@ kubectl -n flux-system get events --sort-by=.metadata.creationTimestamp
   Restrict who can modify the chart or run Jobs there, since those permissions
   provide database owner access. The API has only cache CRUD permissions.
   Helm rollback does not revert SQL. Inspect failed migrations before retrying.
-- The chart defaults to local DB-IP Lite. Enabling externalAPI sends uncached
+- The chart defaults to local DB-IP Lite. The lab release sets `externalAPI: true`, which sends uncached
   IPs to DB-IP and permits outbound TCP 443 to public IPv4 addresses. Standard
   NetworkPolicy cannot restrict this to a DNS name. The Service is internal.
   The chart permits Prometheus and smoke clients. The optional edge overlay

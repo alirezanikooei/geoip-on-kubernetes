@@ -44,11 +44,11 @@ flowchart TD
     Gateway -->|GET /v1/geoip| Service["GeoIP Service"]
     Service --> API["Go API · 2 replicas"]
     API -->|Verified TLS| DB["CloudNativePG writer · 1 primary + 2 standbys"]
-    API -->|Cache miss or read failure| MMDB["Local DB-IP Lite database"]
-    API -.->|Optional on cache miss| Provider["DB-IP HTTP API"]
+    API -->|Provider or cache read failure| MMDB["Local DB-IP Lite database"]
+    API -.->|Cache miss| Provider["DB-IP HTTPS API"]
 ```
 
-The deployed default uses the local country database. External lookups are opt-in. The gateway exposes only the lookup route over HTTPS. Metrics, health checks and administration stay internal. The hostname is private to the lab. See [HTTPS access](docs/edge.md) for a request using the lab CA without changing DNS.
+The lab release sends uncached public IPs to DB-IP over HTTPS. If the provider fails or the cache cannot be read, the API resolves locally using DB-IP Lite. The standalone chart defaults to local lookups. The gateway exposes only the lookup route over HTTPS. Metrics, health checks and administration stay internal. The hostname is private to the lab. See [HTTPS access](docs/edge.md) for a request using the lab CA without changing DNS.
 
 ## GeoIP dashboard
 

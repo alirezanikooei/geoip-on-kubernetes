@@ -72,7 +72,7 @@ sequenceDiagram
     end
 ```
 
-The diagram follows successful country resolutions in the default offline lookup mode. If enabled, the external provider receives an IP on a cache miss, with local fallback. Invalid, private and unmapped addresses follow the [API error contract](../app/README.md#runtime-contract).
+The diagram follows successful country resolutions in the default offline lookup mode. The lab release enables the external provider on cache misses, with local fallback. Changing modes changes the cache version, so previous entries will miss. Invalid, private and unmapped addresses follow the [API error contract](../app/README.md#runtime-contract).
 
 The cache key uses PostgreSQL `inet`. Reads require a matching dataset version and an unexpired row. The default TTL is seven days. Writes reclaim small batches of expired rows. Expiration controls reuse, so an idle cache can still contain old IP addresses.
 

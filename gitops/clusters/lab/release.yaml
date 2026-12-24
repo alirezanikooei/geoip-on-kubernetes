@@ -29,5 +29,6 @@ spec:
       remediateLastFailure: true
   values:
     replicas: 2
+    externalAPI: true
     image:
       digest: sha256:6082cb4addf6915d0edd1e88972b5430c41d28c39bc2aa04c2db205ab91eccea
